@@ -53,6 +53,11 @@ astra-plugin pack
 Файл `.astraplugin` собирается из корня проекта. В архив не должны попадать
 `.venv/`, кеши, `dist/` и `tokens.bin`.
 
+Для Windows имя бандла должно быть
+`spotify-control-<version>-windows-x64.astraplugin` — по шаблону
+`<id>-<version>-<platform>.astraplugin`. Именно этот файл прикрепляется
+к GitHub Release.
+
 ## Pull request
 
 - Опиши, что меняется и зачем.

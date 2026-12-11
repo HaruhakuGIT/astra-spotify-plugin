@@ -97,6 +97,11 @@ Python 3.12, `ruff` и 52 теста.
    - нет `tokens.bin` (он и так лежит вне папки);
    - в `plugin.toml` нет твоих значений `device_id` и `default_playlist_id`.
 
+4. Прикрепить к GitHub Release файл с именем
+   `spotify-control-<version>-windows-x64.astraplugin`.
+   Шаблон имени: `<id>-<version>-<platform>.astraplugin`; для Windows
+   `platform` = `windows-x64`. Старое имя без платформы проверка не примет.
+
 ## Чек-лист перед отправкой
 
 - [x] автор и лицензия проставлены
