@@ -194,7 +194,7 @@ class SpotifyClient:
         if active is not None:
             return active
         usable = [item for item in devices if available(item)]
-        # A lone phone or speaker is not a substitute for the local computer
+        # A lone phone or home audio device is not a substitute for the local computer
         # when auto-launch is on: choosing it would silently skip the launch
         # and play somewhere the user did not ask for.  An explicit
         # device_name/device_id still wins above this point.
@@ -206,7 +206,7 @@ class SpotifyClient:
         """Move playback to the configured device when nothing is active.
 
         With ``allow_launch``, a closed local Spotify is started and awaited
-        before giving up.  An active phone or speaker is never interrupted.
+        before giving up.  An active phone or home audio device is never interrupted.
 
         Spotify keeps stale entries in ``/me/player/devices`` for a while after
         the client closes, and ``PUT /me/player`` accepts a transfer to them

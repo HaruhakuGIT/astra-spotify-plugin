@@ -225,8 +225,9 @@ only if you have several computers and the plugin picks the wrong one.
 If Spotify is closed, the plugin finds the installed version (regular or from the
 Microsoft Store), launches it and waits up to 60 seconds for the computer to
 appear among the devices. This works only for commands that start music; pause
-and seek do not open a closed client. If Spotify is playing on a phone or speaker,
-the plugin does not take over the audio and does not launch anything.
+and seek do not open a closed client. If Spotify is playing on a phone or a
+home audio device, the plugin does not take over the audio and does not launch
+anything.
 
 ---
 
