@@ -25,8 +25,8 @@
 
 | Поле | Значение |
 |---|---|
-| `plugin.id` | `spotify-control` |
-| `plugin.name` | Spotify для Астры |
+| `plugin.id` | `astra-music-control` |
+| `plugin.name` | Music Control for Astra |
 | версия | 0.2.1 |
 | язык | Python 3 |
 | SDK | `astra-plugin-sdk>=0.6,<0.7` |
@@ -157,7 +157,7 @@ astra-spotify-plugin/
 
 ## 5. Инструменты (что появится у Астры)
 
-После загрузки каждый виден как `plugin__spotify-control__<имя>`.
+После загрузки каждый виден как `plugin__astra-music-control__<имя>`.
 
 ### Плеер
 | Инструмент | Параметры | Что делает |

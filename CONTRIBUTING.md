@@ -1,6 +1,6 @@
 # Как помочь проекту
 
-Спасибо, что хочешь улучшить Spotify для Астры.
+Спасибо, что хочешь улучшить Music Control для Астры.
 
 ## Что нужно
 
@@ -56,7 +56,7 @@ astra-plugin pack
 `.venv/`, кеши, `dist/` и `tokens.bin`.
 
 Для Python-плагина имя бандла —
-`spotify-control-<version>-noarch.astraplugin`. Нативные плагины (Rust)
+`music-control-<version>-noarch.astraplugin`. Нативные плагины (Rust)
 собираются по платформам: `linux-x64`, `windows-x64`, `macos-arm64`.
 В обычном релизе бандл собирает и прикрепляет workflow
 `.github/workflows/release.yml`; локальная сборка нужна для проверки.
