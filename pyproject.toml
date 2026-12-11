@@ -1,0 +1,15 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 130
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# Optional[X] is deliberate: the SDK's JSON-schema builder understands
+# typing.Optional but not the PEP 604 ``X | None`` union type.
+ignore = ["UP045"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["spotify_control"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B018"]

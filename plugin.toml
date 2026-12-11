@@ -1,0 +1,111 @@
+[plugin]
+id = "spotify-control"
+name = "Spotify для Астры"
+version = "0.2.1"
+description = "Управление Spotify из Астры через официальный Web API: воспроизведение, пауза, перемотка, громкость, шаффл и повтор, устройства и очередь, поиск, плейлисты и библиотека — 32 инструмента. Нужны Windows, Spotify Premium, запущенный клиент Spotify и свой Client ID."
+author = "HaruhakuGIT"
+license = "MIT"
+icon_svg = "icon.svg"
+
+[entry]
+command = "python"
+args = ["-u", "src/main.py"]
+cwd = "."
+runtimes = ["python"]
+
+[capabilities]
+tools = true
+
+[permissions]
+
+[platform]
+os = ["windows"]
+
+[config]
+schema = '''
+{
+  "type": "object",
+  "properties": {
+    "client_id": {
+      "type": "string",
+      "title": "Client ID",
+      "description": "Client ID приложения из developer.spotify.com/dashboard. Обязателен: без него не начать вход. Client secret не нужен."
+    },
+    "redirect_uri": {
+      "type": "string",
+      "title": "Redirect URI",
+      "default": "http://127.0.0.1:8888/callback",
+      "description": "Должен совпадать с Redirect URI в кабинете Spotify. Если не уверен — оставь по умолчанию."
+    },
+    "device_name": {
+      "type": "string",
+      "title": "Имя устройства",
+      "description": "Имя компьютера в Spotify. Пусто — определить автоматически по имени Windows и типу устройства."
+    },
+    "device_id": {
+      "type": "string",
+      "title": "ID устройства",
+      "description": "Точный id из list_devices. Пусто — определить автоматически."
+    },
+    "default_playlist_id": {
+      "type": "string",
+      "title": "Плейлист по умолчанию",
+      "description": "Куда добавлять текущий трек, если плейлист не указан в команде."
+    },
+    "default_volume": {
+      "type": "integer",
+      "title": "Громкость после запуска",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Громкость 0–100 при старте воспроизведения. Пусто — не менять."
+    },
+    "default_shuffle": {
+      "type": "boolean",
+      "title": "Шаффл после запуска",
+      "default": false,
+      "description": "Включать шаффл при каждом старте воспроизведения."
+    },
+    "default_repeat": {
+      "type": "string",
+      "title": "Повтор после запуска",
+      "enum": ["", "off", "track", "context"],
+      "default": "",
+      "description": "off — выключить, track — повторять трек, context — повторять список. Пусто — не менять."
+    },
+    "auto_transfer": {
+      "type": "boolean",
+      "title": "Автоперевод на устройство",
+      "default": true,
+      "description": "Если ничего не играет, перевести звук на устройство из настроек перед командой."
+    },
+    "market": {
+      "type": "string",
+      "title": "Рынок поиска",
+      "description": "Код страны (RU, US) для поиска. Пусто — страна аккаунта."
+    },
+    "search_limit": {
+      "type": "integer",
+      "title": "Лимит поиска",
+      "default": 10,
+      "minimum": 1,
+      "maximum": 50,
+      "description": "Сколько результатов поиска отдавать по умолчанию, 1–50."
+    },
+    "playlist_public_default": {
+      "type": "boolean",
+      "title": "Публичный плейлист по умолчанию",
+      "default": false,
+      "description": "Делать новые плейлисты видимыми другим, если команда не говорит иначе."
+    },
+    "login_timeout_secs": {
+      "type": "integer",
+      "title": "Таймаут входа, сек",
+      "default": 90,
+      "minimum": 30,
+      "maximum": 300,
+      "description": "Сколько секунд ждать ответ браузера, прежде чем предложить ручной ввод ссылки."
+    }
+  },
+  "required": ["client_id"]
+}
+'''

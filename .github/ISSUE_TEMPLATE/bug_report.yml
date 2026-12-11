@@ -1,0 +1,69 @@
+name: Ошибка
+description: Плагин не работает или работает не так, как ожидалось
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за отчёт. Не прикладывай токены, Client secret и личные данные.
+        Для уязвимостей используй Security Advisory, а не публичный issue.
+
+  - type: input
+    id: plugin_version
+    attributes:
+      label: Версия плагина
+      description: Например, 0.2.1
+      placeholder: "0.2.1"
+    validations:
+      required: true
+
+  - type: input
+    id: astra_version
+    attributes:
+      label: Версия Астры
+      placeholder: "0.2.8"
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: Что произошло
+      description: Что ты просил сделать и что получил в ответ
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: |
+        1. Открыл Spotify
+        2. Сказал «поставь на паузу»
+        3. Получил ошибку ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи
+      description: Вставь строки из лога плагина. Секреты замени на ***.
+      render: text
+
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Подтверждение
+      options:
+        - label: В отчёте нет токенов, Client secret и личных данных
+          required: true
