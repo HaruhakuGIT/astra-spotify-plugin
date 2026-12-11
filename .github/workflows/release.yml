@@ -1,4 +1,4 @@
-name: Release Spotify for Astra
+name: Release Music Control
 
 # Triggered only by vX.Y.Z tags. The tag must match plugin.toml exactly.
 on:
