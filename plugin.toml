@@ -1,8 +1,8 @@
 [plugin]
 id = "spotify-control"
 name = "Spotify для Астры"
-version = "0.2.2"
-description = "Управление Spotify из Астры через официальный Web API: воспроизведение, пауза, перемотка, громкость, шаффл и повтор, устройства и очередь, поиск, плейлисты и библиотека — 32 инструмента. Нужны Windows, Spotify Premium, запущенный клиент Spotify и свой Client ID."
+version = "0.2.3"
+description = "Control Spotify from Astra through the official Web API: playback, pause, seeking, volume, shuffle and repeat, devices and queue, search, playlists and library — 32 tools. Requires Windows, Spotify Premium, a running Spotify client and your own Client ID."
 author = "HaruhakuGIT"
 license = "MIT"
 icon_svg = "icon.svg"
