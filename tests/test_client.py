@@ -1,10 +1,34 @@
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
-from astra_plugin_sdk import BadArguments, Unauthorized
+from astra_plugin_sdk import BadArguments, NotFound, Unauthorized, Unavailable
 
 from spotify_control.client import SpotifyClient
 from spotify_control.settings import Settings
+
+
+class FakeLauncher:
+    def __init__(self, device=None, error=None):
+        self.device = device
+        self.error = error
+        self.ensure_calls = 0
+        self.settings_seen = []
+
+    def ensure_ready(self, devices, configured, *, exe_path="", timeout=25):
+        self.ensure_calls += 1
+        self.settings_seen.append((exe_path, timeout))
+        if self.error is not None:
+            raise self.error
+        return self.device
+
+    def launch_now(self, exe_path=""):
+        if self.error is not None:
+            raise self.error
+        return {
+            "already_running": False,
+            "target": SimpleNamespace(label="Spotify", kind="exe"),
+        }
 
 
 class FakeResponse:
@@ -43,9 +67,13 @@ class FakeTokens:
 
 
 class ClientTests(unittest.TestCase):
-    def make(self, responses, tokens=None, **config):
+    def make(self, responses, tokens=None, launcher=None, **config):
         settings = {"client_id": "cid", "auto_transfer": False, **config}
-        client = SpotifyClient(lambda: Settings(settings), tokens or FakeTokens())
+        client = SpotifyClient(
+            lambda: Settings(settings),
+            tokens or FakeTokens(),
+            launcher or FakeLauncher(),
+        )
         client._session = FakeSession(responses)
         return client
 
@@ -184,6 +212,7 @@ class ClientTests(unittest.TestCase):
                     {"id": "pc", "name": "DESKTOP-X", "type": "Computer", "is_active": False},
                 ]}),
                 FakeResponse(204),
+                FakeResponse(200, {"device": {"id": "pc"}}),
             ],
             auto_transfer=True,
         )
@@ -203,6 +232,210 @@ class ClientTests(unittest.TestCase):
         with mock.patch("spotify_control.client.socket.gethostname", return_value="DESKTOP-X"):
             target = client.configured_device(devices)
         self.assertEqual(target["id"], "pc2")
+
+    def test_auto_device_skips_lone_phone_when_launch_enabled(self):
+        client = self.make([])
+        devices = [{"id": "phone", "name": "Phone", "type": "Smartphone", "active": False}]
+        with mock.patch("spotify_control.client.socket.gethostname", return_value="DESKTOP-X"):
+            self.assertIsNone(client.configured_device(devices))
+
+    def test_auto_device_uses_lone_phone_when_launch_disabled(self):
+        client = self.make([], auto_launch_spotify=False)
+        devices = [{"id": "phone", "name": "Phone", "type": "Smartphone", "active": False}]
+        with mock.patch("spotify_control.client.socket.gethostname", return_value="DESKTOP-X"):
+            target = client.configured_device(devices)
+        self.assertEqual(target["id"], "phone")
+
+    # ── auto-launch ──
+
+    def test_ensure_device_does_not_launch_by_default(self):
+        launcher = FakeLauncher(device={"id": "pc"})
+        client = self.make(
+            [FakeResponse(200, {"devices": []})],
+            launcher=launcher,
+            auto_transfer=True,
+        )
+        self.assertFalse(client.ensure_device())
+        self.assertEqual(launcher.ensure_calls, 0)
+
+    def test_ensure_device_launches_and_transfers(self):
+        launcher = FakeLauncher(device={"id": "pc", "name": "PC", "type": "Computer"})
+        client = self.make(
+            [
+                FakeResponse(200, {"devices": []}),
+                FakeResponse(204),
+                FakeResponse(200, {"device": {"id": "pc"}}),
+            ],
+            launcher=launcher,
+            auto_transfer=True,
+        )
+        self.assertTrue(client.ensure_device(allow_launch=True))
+        self.assertEqual(launcher.ensure_calls, 1)
+        self.assertEqual(
+            client._session.calls[1][2]["json"],
+            {"device_ids": ["pc"], "play": False},
+        )
+
+    def test_ensure_device_ignores_stale_transfer_and_launches(self):
+        launcher = FakeLauncher(device={"id": "pc2", "name": "PC", "type": "Computer"})
+        client = self.make(
+            [
+                FakeResponse(200, {"devices": [
+                    {"id": "pc", "name": "DESKTOP-X", "type": "Computer", "is_active": False},
+                ]}),
+                FakeResponse(204),                        # accepted, but stale
+                FakeResponse(200, {}),                    # player: nothing active
+                FakeResponse(204),                        # transfer after launch
+                FakeResponse(200, {"device": {"id": "pc2"}}),
+            ],
+            launcher=launcher,
+            auto_transfer=True,
+        )
+        with mock.patch("spotify_control.client.TRANSFER_VERIFY_SECS", 0.0), mock.patch(
+            "spotify_control.client.socket.gethostname", return_value="DESKTOP-X"
+        ):
+            self.assertTrue(client.ensure_device(allow_launch=True))
+        self.assertEqual(launcher.ensure_calls, 1)
+
+    def test_transfer_to_rejects_accepted_but_inactive_device(self):
+        client = self.make([FakeResponse(204), FakeResponse(200, {})])
+        with mock.patch("spotify_control.client.TRANSFER_VERIFY_SECS", 0.0):
+            self.assertFalse(client._transfer_to("pc"))
+
+    def test_play_retries_after_404_no_active_device(self):
+        client = self.make(
+            [
+                FakeResponse(404, {"error": {"reason": "NO_ACTIVE_DEVICE", "message": "Player command failed"}}),
+                FakeResponse(204),
+            ],
+            auto_transfer=True,
+        )
+        client.ensure_device = mock.Mock(side_effect=[False, True])
+        client.play("spotify:track:1")
+        self.assertEqual(client.ensure_device.call_count, 2)
+
+    def test_play_does_not_retry_plain_404(self):
+        client = self.make([FakeResponse(404, {"error": {"message": "Not found"}})])
+        client.ensure_device = mock.Mock(return_value=False)
+        with self.assertRaises(NotFound):
+            client.play("spotify:track:1")
+        self.assertEqual(client.ensure_device.call_count, 1)
+
+    def test_play_starts_spotify_and_retries(self):
+        launcher = FakeLauncher(device={"id": "pc", "name": "PC", "type": "Computer"})
+        client = self.make(
+            [
+                FakeResponse(200, {"devices": []}),   # ensure_device: no devices
+                FakeResponse(204),                    # transfer to PC
+                FakeResponse(200, {"device": {"id": "pc"}}),  # transfer verified
+                FakeResponse(204),                    # play
+            ],
+            launcher=launcher,
+            auto_transfer=True,
+        )
+        client.play("spotify:track:1")
+        self.assertEqual(launcher.ensure_calls, 1)
+        self.assertEqual(client._session.calls[1][0], "PUT")
+        self.assertEqual(client._session.calls[1][2]["json"], {"device_ids": ["pc"], "play": False})
+        self.assertEqual(client._session.calls[3][0], "PUT")
+        self.assertTrue(client._session.calls[3][1].endswith("/me/player/play"))
+
+    def test_play_does_not_launch_when_disabled(self):
+        launcher = FakeLauncher(device={"id": "pc"})
+        client = self.make(
+            [
+                FakeResponse(200, {"devices": []}),
+                FakeResponse(204),
+            ],
+            launcher=launcher,
+            auto_transfer=True,
+            auto_launch_spotify=False,
+        )
+        client.play("spotify:track:1")
+        self.assertEqual(launcher.ensure_calls, 0)
+        self.assertEqual(len(client._session.calls), 2)
+
+    def test_playlist_play_starts_spotify(self):
+        launcher = FakeLauncher(device={"id": "pc", "name": "PC", "type": "Computer"})
+        client = self.make(
+            [
+                FakeResponse(200, {"devices": []}),
+                FakeResponse(204),
+                FakeResponse(200, {"device": {"id": "pc"}}),
+                FakeResponse(204),
+            ],
+            launcher=launcher,
+            auto_transfer=True,
+        )
+        client.playlist_play("pid", offset=2)
+        self.assertEqual(launcher.ensure_calls, 1)
+        body = client._session.calls[3][2]["json"]
+        self.assertEqual(body["context_uri"], "spotify:playlist:pid")
+        self.assertEqual(body["offset"], {"position": 2})
+
+    def test_play_propagates_launch_error(self):
+        launcher = FakeLauncher(error=Unavailable("Не удалось запустить Spotify."))
+        client = self.make(
+            [FakeResponse(200, {"devices": []})],
+            launcher=launcher,
+            auto_transfer=True,
+        )
+        with self.assertRaises(Unavailable):
+            client.play("spotify:track:1")
+        self.assertEqual(len(client._session.calls), 1)
+
+    def test_launch_spotify_reports_result(self):
+        client = self.make([])
+        result = client.launch_spotify()
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(result["already_running"])
+        self.assertEqual(result["kind"], "exe")
+
+    # ── premium detection ──
+
+    def test_premium_uses_product_when_present(self):
+        client = self.make([])
+        self.assertTrue(client.premium({"id": "u", "product": "premium"}))
+        self.assertFalse(client.premium({"id": "u2", "product": "free"}))
+        self.assertEqual(client._session.calls, [])
+
+    def test_premium_probes_volume_when_product_missing(self):
+        client = self.make([
+            FakeResponse(200, {"device": {"volume_percent": 42}}),
+            FakeResponse(204),
+        ])
+        self.assertTrue(client.premium({"id": "u"}))
+        method, url, kwargs = client._session.calls[1]
+        self.assertEqual(method, "PUT")
+        self.assertTrue(url.endswith("/me/player/volume"))
+        self.assertEqual(kwargs["params"], {"volume_percent": 42})
+
+    def test_premium_result_is_cached(self):
+        client = self.make([
+            FakeResponse(200, {"device": {"volume_percent": 42}}),
+            FakeResponse(204),
+        ])
+        self.assertTrue(client.premium({"id": "u"}))
+        self.assertTrue(client.premium({"id": "u"}))
+        self.assertEqual(len(client._session.calls), 2)
+
+    def test_premium_false_when_probe_is_refused(self):
+        client = self.make([
+            FakeResponse(200, {"device": {"volume_percent": 42}}),
+            FakeResponse(403, {"error": {"reason": "PREMIUM_REQUIRED"}}),
+        ])
+        self.assertFalse(client.premium({"id": "u"}))
+
+    def test_premium_unknown_without_active_device(self):
+        client = self.make([FakeResponse(200, {})])
+        self.assertIsNone(client.premium({"id": "u"}))
+
+    def test_premium_unknown_on_probe_error(self):
+        client = self.make([
+            FakeResponse(200, {"device": {"volume_percent": 42}}),
+            FakeResponse(400, {"error": {"message": "bad"}}),
+        ])
+        self.assertIsNone(client.premium({"id": "u"}))
 
 
 if __name__ == "__main__":

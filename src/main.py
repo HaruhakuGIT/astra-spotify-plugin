@@ -1,4 +1,4 @@
-"""Spotify для Астры — точка входа плагина."""
+"""Music Control для Астры — точка входа плагина."""
 
 from astra_plugin_sdk import Plugin
 

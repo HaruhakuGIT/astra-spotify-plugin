@@ -33,6 +33,7 @@ src/
     tokens.py                 общий кэш токенов и lock на refresh
     errors.py                 HTTP-статусы -> PluginError
     client.py                 HTTP-клиент и эндпоинты Spotify
+    launcher.py               поиск и запуск локального Spotify
     models.py                 нормализация ответов
     tools/
       base.py                 общий клиент, to_thread, валидация аргументов
@@ -42,7 +43,7 @@ src/
       search.py               поиск
       playlists.py            плейлисты
       library.py              лайки и библиотека
-tests/                        unittest, 52 проверки
+tests/                        unittest, 98 проверок
 pyproject.toml                конфиг ruff
 ```
 
@@ -188,7 +189,8 @@ Spotify может вернуть новый `refresh_token` при обновл
 | 403 `PREMIUM_REQUIRED` | `BadArguments` | «Это действие требует Premium» |
 | 403 `NO_ACTIVE_DEVICE` / `No active device` | `BadArguments` | «Spotify не запущен — открой приложение» |
 | 403 другое | `BadArguments` | «Spotify отказал в этом действии» |
-| 404 | `NotFound` | «Не нашла такой плейлист, трек или устройство» |
+| 404 `NO_ACTIVE_DEVICE` / `No active device` | `BadArguments` | «Spotify не запущен — открой приложение» |
+| 404 другое | `NotFound` | «Не нашла такой плейлист, трек или устройство» |
 | 429 | `RateLimited` | «Слишком много запросов к Spotify» + `retry_after` |
 | 5xx | `Unavailable` | «Spotify не отвечает» |
 | Нет `client_id` | `NotConfigured` | «Впиши Client ID в настройках плагина» |
@@ -198,6 +200,8 @@ Spotify может вернуть новый `refresh_token` при обновл
 - **401:** один принудительный refresh и один повтор запроса.
 - **429:** пауза по `Retry-After` (0.5–5 с) и один повтор.
 - **5xx:** пауза 1 с и один повтор.
+- **`403`/`404 NO_ACTIVE_DEVICE`:** для `play` и `playlist_play` — автозапуск
+  устройства и один повтор команды.
 - **Таймаут:** 10 с на запрос.
 
 ### Батчи
@@ -215,9 +219,64 @@ Spotify может вернуть новый `refresh_token` при обновл
 2. имя содержит имя Windows;
 3. единственный или первый `Computer` (активный приоритетнее);
 4. активное устройство;
-5. единственное доступное устройство.
+5. единственное доступное устройство — только если автозапуск выключен.
+
+Пятый пункт не срабатывает при включённом `auto_launch_spotify`: одинокий
+телефон или колонка не должны молча заменять локальный компьютер, иначе
+автозапуск не сработает, а музыка уйдёт на чужое устройство. Явно заданные
+`device_name` или `device_id` по-прежнему имеют приоритет.
 
 Устройства с `restricted` пропускаются: перевести на них звук нельзя.
+
+### Автозапуск Spotify
+
+`launcher.py` нужен потому, что Web API не умеет открывать закрытый клиент.
+Запуск включается только для команд, начинающих воспроизведение (`play`,
+`playlist_play`), и только если `auto_launch_spotify` включён.
+
+Порядок поиска установки:
+
+1. `spotify_path` из настроек (файл или папка);
+2. протокол `spotify:` в `HKCU`/`HKLM\Software\Classes`;
+3. известные пути: `%APPDATA%\Spotify`, `%LOCALAPPDATA%\...\WindowsApps`,
+   `%LOCALAPPDATA%\Programs\Spotify`, `%PROGRAMFILES%\Spotify`;
+4. пакет Microsoft Store (`SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify`).
+
+Запуск идёт отдельным процессом с `DETACHED_PROCESS` (для exe — с
+`--minimized`). После этого плагин опрашивает `/me/player/devices` раз в 1.5 с
+до `launch_timeout_secs`; появившееся устройство выбирается тем же
+`configured_device()` и получает `PUT /me/player` с `play=false`.
+
+Для Microsoft Store-версии нижняя граница ожидания — 60 с: её холодный старт
+занимает около 40 с, и меньшее значение обрывало бы загрузку.
+
+`204` от перевода не считается успехом: Spotify отвечает им и для устройства,
+которое уже исчезло. Поэтому `_transfer_to()` ждёт до 6 с, пока выбранный
+device не станет активным в `GET /me/player`, и только тогда возвращает `true`.
+Если перевод не «прилип», `ensure_device()` всё равно запускает клиент.
+Плеерные команды дополнительно повторяются при `403`/`404`
+`NO_ACTIVE_DEVICE`, так что первый же запрос после закрытия Spotify не
+требует второго «включи музыку».
+
+Защита от циклов: глобальный `RLock`, кэш проверки процесса на 3 с и кулдаун
+запуска 60 с. Если Spotify уже запущен, повторного запуска нет — плагин только
+ждёт устройство. Активное стороннее устройство (телефон, колонка) не
+перехватывается: `ensure_device()` выходит раньше.
+
+### Определение Premium
+
+В 2026 Spotify перестал возвращать `product` в `GET /me`, поэтому прежняя
+проверка `me["product"] == "premium"` всегда давала `false`. Теперь
+`SpotifyClient.premium()`:
+
+1. использует `product`, если он всё-таки пришёл;
+2. иначе делает беззвучную проверку: читает текущую громкость активного
+   устройства и выставляет её же через `PUT /me/player/volume`;
+3. `204` — Premium есть, `403 PREMIUM_REQUIRED` — Premium нет;
+4. если активного устройства нет, возвращает `None` («не удалось определить»),
+   а не ложный `false`.
+
+Результат кешируется на 2 минуты с привязкой к id аккаунта.
 
 ---
 
@@ -234,6 +293,9 @@ Spotify может вернуть новый `refresh_token` при обновл
 | `default_shuffle` | boolean | `false` | включать шаффл при старте |
 | `default_repeat` | enum | — | `off`, `track`, `context` |
 | `auto_transfer` | boolean | `true` | переводить звук на устройство, если ничего не активно |
+| `auto_launch_spotify` | boolean | `true` | запускать Spotify, если он выключен |
+| `spotify_path` | string | — (авто) | путь к `Spotify.exe` или его папке |
+| `launch_timeout_secs` | integer | `60` | сколько ждать появления устройства, 5–90 |
 | `market` | string | — | код страны для поиска |
 | `search_limit` | integer | `10` | лимит результатов поиска, 1–50 |
 | `playlist_public_default` | boolean | `false` | видимость новых плейлистов |

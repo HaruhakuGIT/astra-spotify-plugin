@@ -27,6 +27,17 @@ def from_response(
 ) -> Exception:
     """Map an HTTP status and Spotify error body to a typed plugin error."""
     reason, message = _details(payload)
+    error = _map_response(status, message, reason, retry_after)
+    if reason:
+        # Keep Spotify's machine-readable reason for callers that care
+        # (for example NO_ACTIVE_DEVICE).  The user still sees Russian text.
+        error.spotify_reason = reason
+    return error
+
+
+def _map_response(
+    status: int, message: str, reason: str, retry_after: float | None
+) -> Exception:
     low = message.lower()
 
     if status == 401:
@@ -38,6 +49,8 @@ def from_response(
             return BadArguments("Spotify не запущен — открой приложение")
         return BadArguments("Spotify отказал в этом действии")
     if status == 404:
+        if reason == "NO_ACTIVE_DEVICE" or "no active device" in low:
+            return BadArguments("Spotify не запущен — открой приложение")
         return NotFound("Не нашла такой плейлист, трек или устройство")
     if status == 429:
         return RateLimited("Слишком много запросов к Spotify", retry_after=retry_after or 2.0)
@@ -47,4 +60,18 @@ def from_response(
 
 
 def is_no_active_device(exc: BaseException) -> bool:
-    return isinstance(exc, BadArguments) and "не запущен" in str(exc).lower()
+    """True for Spotify's "no active device" refusal, whatever HTTP status.
+
+    Spotify answers ``403 NO_ACTIVE_DEVICE`` for some player commands and
+    ``404 NO_ACTIVE_DEVICE`` for others (play/pause), so keying off the error
+    class alone misses half of them.
+    """
+    if getattr(exc, "spotify_reason", "") == "NO_ACTIVE_DEVICE":
+        return True
+    text = str(exc).lower()
+    return (
+        "no active device" in text
+        or "not active" in text
+        or "не запущен" in text
+        or "нет активного устройства" in text
+    )

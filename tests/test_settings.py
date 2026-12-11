@@ -49,6 +49,20 @@ class SettingsTests(unittest.TestCase):
     def test_market_is_upper(self):
         self.assertEqual(Settings({"market": "ru"}).market, "RU")
 
+    def test_launch_defaults(self):
+        settings = Settings({})
+        self.assertTrue(settings.auto_launch_spotify)
+        self.assertEqual(settings.spotify_path, "")
+        self.assertEqual(settings.launch_timeout, 60)
+
+    def test_launch_settings_are_typed(self):
+        self.assertFalse(Settings({"auto_launch_spotify": "no"}).auto_launch_spotify)
+        self.assertTrue(Settings({"auto_launch_spotify": "yes"}).auto_launch_spotify)
+        self.assertEqual(Settings({"spotify_path": "  C:\\Spotify  "}).spotify_path, "C:\\Spotify")
+        self.assertEqual(Settings({"launch_timeout_secs": 999}).launch_timeout, 90)
+        self.assertEqual(Settings({"launch_timeout_secs": 1}).launch_timeout, 5)
+        self.assertEqual(Settings({"launch_timeout_secs": "bad"}).launch_timeout, 60)
+
 
 if __name__ == "__main__":
     unittest.main()

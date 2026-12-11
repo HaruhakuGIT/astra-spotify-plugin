@@ -106,16 +106,24 @@ class ToolsService(ToolBase):
             me = api.me()
             devices = api.devices()
             active = next((d for d in devices if d.get("active")), None)
-            return {
+            premium = api.premium(me)
+            result = {
                 "logged_in": True,
                 "checked": True,
                 "account": me.get("display_name") or me.get("id") or "",
-                "premium": (me.get("product") or "") == "premium",
+                "premium": premium,
+                "premium_known": premium is not None,
                 "scopes": scopes,
                 "active_device": active,
                 "configured_device": api.configured_device(devices),
                 "devices": devices,
             }
+            if premium is None:
+                result["premium_note"] = (
+                    "Spotify больше не отдаёт признак Premium в профиле; "
+                    "без активного устройства проверить его нельзя."
+                )
+            return result
 
         try:
             return await self._run(_do)

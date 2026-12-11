@@ -1,8 +1,8 @@
 [plugin]
 id = "music-control"
 name = "Music Control"
-version = "0.2.4"
-description = "Music control for Astra through the official Spotify Web API: playback, pause, seeking, volume, shuffle and repeat, devices and queue, search, playlists and library — 32 tools. Requires Windows, Spotify Premium, a running Spotify client and your own Client ID."
+version = "0.3.0"
+description = "Music control for Astra through the official Spotify Web API: playback, pause, seeking, volume, shuffle and repeat, devices and queue, search, playlists and library — 33 tools. Requires Windows, Spotify Premium, an installed Spotify client and your own Client ID."
 author = "HaruhakuGIT"
 license = "MIT"
 icon_svg = "icon.svg"
@@ -29,81 +29,100 @@ schema = '''
     "client_id": {
       "type": "string",
       "title": "Client ID",
-      "description": "Client ID приложения из developer.spotify.com/dashboard. Обязателен: без него не начать вход. Client secret не нужен."
+      "description": "Client ID of your app from developer.spotify.com/dashboard. Required: sign-in cannot start without it. A client secret is not needed."
     },
     "redirect_uri": {
       "type": "string",
       "title": "Redirect URI",
       "default": "http://127.0.0.1:8888/callback",
-      "description": "Должен совпадать с Redirect URI в кабинете Spotify. Если не уверен — оставь по умолчанию."
+      "description": "Must match the Redirect URI in the Spotify dashboard. If unsure, keep the default."
     },
     "device_name": {
       "type": "string",
-      "title": "Имя устройства",
-      "description": "Имя компьютера в Spotify. Пусто — определить автоматически по имени Windows и типу устройства."
+      "title": "Device name",
+      "description": "The computer's name in Spotify. Empty — detect it automatically from the Windows name and device type."
     },
     "device_id": {
       "type": "string",
-      "title": "ID устройства",
-      "description": "Точный id из list_devices. Пусто — определить автоматически."
+      "title": "Device ID",
+      "description": "Exact id from list_devices. Empty — detect it automatically."
     },
     "default_playlist_id": {
       "type": "string",
-      "title": "Плейлист по умолчанию",
-      "description": "Куда добавлять текущий трек, если плейлист не указан в команде."
+      "title": "Default playlist",
+      "description": "Where to add the current track when the command does not name a playlist."
     },
     "default_volume": {
       "type": "integer",
-      "title": "Громкость после запуска",
+      "title": "Volume after start",
       "minimum": 0,
       "maximum": 100,
-      "description": "Громкость 0–100 при старте воспроизведения. Пусто — не менять."
+      "description": "Volume 0–100 when playback starts. Empty — leave the volume unchanged."
     },
     "default_shuffle": {
       "type": "boolean",
-      "title": "Шаффл после запуска",
+      "title": "Shuffle after start",
       "default": false,
-      "description": "Включать шаффл при каждом старте воспроизведения."
+      "description": "Enable shuffle on every playback start."
     },
     "default_repeat": {
       "type": "string",
-      "title": "Повтор после запуска",
+      "title": "Repeat after start",
       "enum": ["", "off", "track", "context"],
       "default": "",
-      "description": "off — выключить, track — повторять трек, context — повторять список. Пусто — не менять."
+      "description": "off — disable, track — repeat the track, context — repeat the list. Empty — leave the mode unchanged."
     },
     "auto_transfer": {
       "type": "boolean",
-      "title": "Автоперевод на устройство",
+      "title": "Auto-transfer to device",
       "default": true,
-      "description": "Если ничего не играет, перевести звук на устройство из настроек перед командой."
+      "description": "If nothing is playing, transfer playback to the configured device before running the command."
+    },
+    "auto_launch_spotify": {
+      "type": "boolean",
+      "title": "Launch Spotify automatically",
+      "default": true,
+      "description": "If Spotify is closed, launch it on this computer before playback."
+    },
+    "spotify_path": {
+      "type": "string",
+      "title": "Spotify.exe path",
+      "description": "Empty — detect Spotify automatically (regular or Store build). A folder or the executable itself may be given."
+    },
+    "launch_timeout_secs": {
+      "type": "integer",
+      "title": "Launch wait, sec",
+      "default": 60,
+      "minimum": 5,
+      "maximum": 90,
+      "description": "How many seconds to wait for Spotify to appear in the device list."
     },
     "market": {
       "type": "string",
-      "title": "Рынок поиска",
-      "description": "Код страны (RU, US) для поиска. Пусто — страна аккаунта."
+      "title": "Search market",
+      "description": "Country code (RU, US) for search. Empty — the account's country."
     },
     "search_limit": {
       "type": "integer",
-      "title": "Лимит поиска",
+      "title": "Search limit",
       "default": 10,
       "minimum": 1,
       "maximum": 50,
-      "description": "Сколько результатов поиска отдавать по умолчанию, 1–50."
+      "description": "How many search results to return by default, 1–50."
     },
     "playlist_public_default": {
       "type": "boolean",
-      "title": "Публичный плейлист по умолчанию",
+      "title": "Public playlist by default",
       "default": false,
-      "description": "Делать новые плейлисты видимыми другим, если команда не говорит иначе."
+      "description": "Make new playlists visible to others unless the command says otherwise."
     },
     "login_timeout_secs": {
       "type": "integer",
-      "title": "Таймаут входа, сек",
+      "title": "Login timeout, sec",
       "default": 90,
       "minimum": 30,
       "maximum": 300,
-      "description": "Сколько секунд ждать ответ браузера, прежде чем предложить ручной ввод ссылки."
+      "description": "How many seconds to wait for the browser callback before offering manual link entry."
     }
   },
   "required": ["client_id"]

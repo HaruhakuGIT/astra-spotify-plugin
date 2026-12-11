@@ -87,3 +87,7 @@ class ToolsPlayback(ToolBase):
 
         target = await self._run(_do)
         return {"status": "ok", "device": target.get("name", ""), "device_id": target.get("id", "")}
+
+    @tool("Запустить Spotify на этом компьютере, если он выключен.")
+    async def launch_spotify(self) -> dict:
+        return await self._run(lambda api: api.launch_spotify())

@@ -26,6 +26,18 @@ class ErrorMappingTests(unittest.TestCase):
         self.assertIn("Spotify не запущен", str(error))
         self.assertTrue(is_no_active_device(error))
 
+    def test_no_active_device_by_reason(self):
+        payload = {"error": {"reason": "NO_ACTIVE_DEVICE", "message": "Player command failed"}}
+        error = from_response(403, payload)
+        self.assertTrue(is_no_active_device(error))
+        self.assertEqual(getattr(error, "spotify_reason", ""), "NO_ACTIVE_DEVICE")
+
+    def test_no_active_device_on_404(self):
+        payload = {"error": {"reason": "NO_ACTIVE_DEVICE", "message": "Player command failed"}}
+        error = from_response(404, payload)
+        self.assertIsInstance(error, BadArguments)
+        self.assertTrue(is_no_active_device(error))
+
     def test_generic_403_is_russian(self):
         error = from_response(403, {"error": {"message": "Something went wrong"}})
         self.assertNotIn("Something", str(error))

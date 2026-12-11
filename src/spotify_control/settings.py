@@ -94,6 +94,18 @@ class Settings:
         return self.flag("auto_transfer", True)
 
     @property
+    def auto_launch_spotify(self) -> bool:
+        return self.flag("auto_launch_spotify", True)
+
+    @property
+    def spotify_path(self) -> str:
+        return self.text("spotify_path")
+
+    @property
+    def launch_timeout(self) -> float:
+        return float(self.integer("launch_timeout_secs", 60, minimum=5, maximum=90))
+
+    @property
     def shuffle(self) -> bool:
         return self.flag("default_shuffle", False)
 
