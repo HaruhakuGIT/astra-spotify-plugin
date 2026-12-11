@@ -53,10 +53,11 @@ astra-plugin pack
 Файл `.astraplugin` собирается из корня проекта. В архив не должны попадать
 `.venv/`, кеши, `dist/` и `tokens.bin`.
 
-Для Windows имя бандла должно быть
-`spotify-control-<version>-windows-x64.astraplugin` — по шаблону
-`<id>-<version>-<platform>.astraplugin`. Именно этот файл прикрепляется
-к GitHub Release.
+Для Python-плагина имя бандла —
+`spotify-control-<version>-noarch.astraplugin`. Нативные плагины (Rust)
+собираются по платформам: `linux-x64`, `windows-x64`, `macos-arm64`.
+В обычном релизе бандл собирает и прикрепляет workflow
+`.github/workflows/release.yml`; локальная сборка нужна для проверки.
 
 ## Pull request
 

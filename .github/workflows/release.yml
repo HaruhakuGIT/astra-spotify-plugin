@@ -1,0 +1,22 @@
+name: Release Spotify for Astra
+
+# Triggered only by vX.Y.Z tags. The tag must match plugin.toml exactly.
+on:
+  push:
+    tags: ["v*"]
+
+# Required at the caller: a reusable workflow can only reduce these.
+permissions:
+  contents: write       # create the Release and upload assets
+  id-token: write       # OIDC token for keyless signing
+  attestations: write   # store the build attestation on GitHub
+
+jobs:
+  release:
+    # Pinned commit from Astra's trust list. The registry verifies that the
+    # attestation names exactly this workflow at exactly this commit.
+    uses: mihailinl/AstraPlugins/.github/workflows/plugin-release.yml@468a9731577f28055cec8009411dce75bf52908c  # plugin-release/v1
+    with:
+      plugin-dir: "."
+      tag-prefix: "v"
+      linux-packages: ""

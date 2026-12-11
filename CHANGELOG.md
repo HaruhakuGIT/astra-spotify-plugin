@@ -1,5 +1,13 @@
 # История изменений
 
+## 0.2.2 — 2026-12-11
+
+- Релиз собирается и подписывается через GitHub Actions: reusable workflow
+  `mihailinl/AstraPlugins` и `actions/attest-build-provenance`.
+- Добавлен `.github/workflows/release.yml`; бандл для Python-плагина
+  называется `spotify-control-0.2.2-noarch.astraplugin`.
+- Функциональность плагина не менялась.
+
 ## 0.2.1 — 2026-12-11
 
 - Плагин сам определяет устройство: сначала ищет id или имя из настроек,

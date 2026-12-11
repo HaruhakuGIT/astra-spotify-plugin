@@ -56,7 +56,7 @@
 
 ## Публикация на GitHub
 
-Репозиторий инициализирован локально, файлы закоммичены, создан тег `v0.2.1`,
+Репозиторий инициализирован локально, файлы закоммичены, создан тег `v0.2.2`,
 а `origin` указывает на `git@github.com:HaruhakuGIT/astra-spotify-plugin.git`.
 Если удалённый репозиторий пустой, осталось выполнить из корня проекта:
 
@@ -97,10 +97,12 @@ Python 3.12, `ruff` и 52 теста.
    - нет `tokens.bin` (он и так лежит вне папки);
    - в `plugin.toml` нет твоих значений `device_id` и `default_playlist_id`.
 
-4. Прикрепить к GitHub Release файл с именем
-   `spotify-control-<version>-windows-x64.astraplugin`.
-   Шаблон имени: `<id>-<version>-<platform>.astraplugin`; для Windows
-   `platform` = `windows-x64`. Старое имя без платформы проверка не примет.
+4. Прикрепить к GitHub Release файл
+   `spotify-control-<version>-noarch.astraplugin`.
+   Python-плагин собирается одним бандлом с target `noarch`. Нативные плагины
+   (Rust) дают по файлу на платформу: `linux-x64`, `windows-x64`, `macos-arm64`.
+   В обычном релизе это делает workflow `.github/workflows/release.yml`
+   автоматически; ручная загрузка нужна только при отладке.
 
 ## Чек-лист перед отправкой
 
