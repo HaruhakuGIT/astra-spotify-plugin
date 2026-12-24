@@ -4,7 +4,7 @@
 
 ## Что нужно
 
-- Windows (плагин использует Windows DPAPI);
+- Windows (токены лежат в Диспетчере учётных данных);
 - Python 3.12;
 - Git.
 
@@ -17,7 +17,7 @@ python -m pip install -r requirements.txt ruff
 
 $env:PYTHONPATH = "src"
 python -m unittest discover -s tests -v
-ruff check src tests
+ruff check .
 ```
 
 Плагин запускается Астрой командой `python -u src/main.py`, поэтому из корня
@@ -26,30 +26,36 @@ ruff check src tests
 ## Структура
 
 - `src/main.py` — собирает `Plugin` из миксинов;
-- `src/spotify_control/client.py` — HTTP-клиент и эндпоинты Spotify;
+- `src/spotify_control/client.py` — эндпоинты Spotify, `transport.py` — HTTP и повторы;
+- `src/spotify_control/devices.py`, `launcher.py` — выбор устройства и запуск Spotify;
+- `src/spotify_control/music.py` — плеер Астры (`music_provider`);
 - `src/spotify_control/tools/` — инструменты, которые видит Астра;
-- `src/spotify_control/storage.py` — DPAPI и файл токенов;
+- `src/spotify_control/storage.py` — токены в Диспетчере учётных данных;
 - `tests/` — `unittest`, без обращений к живому Spotify;
 - `docs/TECHNICAL.md` — архитектура, API и безопасность.
 
 ## Правила
 
-1. Запускай тесты и `ruff check src tests` перед коммитом.
+1. Запускай тесты и `ruff check .` перед коммитом.
 2. Не коммить `.venv/`, `__pycache__/`, `.astra-venv.json`, `dist/` и токены.
 3. Тексты инструментов и сообщения об ошибках — по-русски и коротко.
-4. Новый инструмент — это тест в `tests/` и описание в `README.md`.
+4. Новый инструмент — это тест в `tests/` и, если он меняет
+   возможности для пользователя, строка в `README.md`. Настройки и сообщения
+   об ошибках описаны в `docs/GUIDE.md` и `docs/GUIDE.ru.md`.
 5. Эндпоинты Spotify должны быть актуальными; устаревшие пути не добавляем.
 6. Токены никогда не возвращаются в ответах и не пишутся в логи.
 7. `plugin.description` в манифесте — по-английски: этого требует
-   `astra-plugin check --strict`. Русский текст карточки живёт в README.
+   `astra-plugin check --strict`. Русский текст карточки и настроек — в
+   `locales/ru.json`; после правки выполни `astra-plugin locale sync`.
 
 ## Сборка бандла
 
-Если установлен `astra-plugin` CLI:
+`astra-plugin test` запускает `python` из PATH, поэтому сначала активируй `.venv`:
 
 ```powershell
-astra-plugin check
-astra-plugin pack
+astra-plugin check --strict
+astra-plugin test
+astra-plugin build
 ```
 
 Файл `.astraplugin` собирается из корня проекта. В архив не должны попадать

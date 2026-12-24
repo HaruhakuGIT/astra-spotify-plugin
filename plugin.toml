@@ -1,11 +1,15 @@
 [plugin]
 id = "music-control"
 name = "Music Control"
-version = "0.3.1"
-description = "Music control for Astra through the official Spotify Web API: playback, pause, seeking, volume, shuffle and repeat, devices and queue, search, playlists and library — 33 tools. Requires Windows, Spotify Premium, an installed Spotify client and your own Client ID."
+version = "0.4.0"
+description = "Just say what to play and Spotify plays it: songs, playlists, volume, likes. Your commands and searches are sent to Spotify. Needs Windows, Spotify Premium and a free Client ID (guide included)."
 author = "HaruhakuGIT"
 license = "MIT"
 icon_svg = "icon.svg"
+# The first Astra whose contract this plugin was checked against: music_provider.
+min_astra_version = "0.2.8"
+# Sign-in may wait 300 s for the browser; the default budget is 120 s.
+call_timeout_secs = 330
 
 [entry]
 command = "python"
@@ -15,6 +19,7 @@ runtimes = ["python"]
 
 [capabilities]
 tools = true
+music_provider = true
 
 [permissions]
 
@@ -28,103 +33,116 @@ schema = '''
   "properties": {
     "client_id": {
       "type": "string",
-      "title": "Client ID",
-      "description": "Client ID of your app from developer.spotify.com/dashboard. Required: sign-in cannot start without it. A client secret is not needed."
+      "title": "$config.client_id.title",
+      "description": "$config.client_id.description"
     },
     "redirect_uri": {
       "type": "string",
-      "title": "Redirect URI",
+      "title": "$config.redirect_uri.title",
       "default": "http://127.0.0.1:8888/callback",
-      "description": "Must match the Redirect URI in the Spotify dashboard. If unsure, keep the default."
+      "description": "$config.redirect_uri.description"
     },
     "device_name": {
       "type": "string",
-      "title": "Device name",
-      "description": "The computer's name in Spotify. Empty — detect it automatically from the Windows name and device type."
+      "title": "$config.device_name.title",
+      "description": "$config.device_name.description"
     },
     "device_id": {
       "type": "string",
-      "title": "Device ID",
-      "description": "Exact id from list_devices. Empty — detect it automatically."
+      "title": "$config.device_id.title",
+      "description": "$config.device_id.description"
     },
     "default_playlist_id": {
       "type": "string",
-      "title": "Default playlist",
-      "description": "Where to add the current track when the command does not name a playlist."
+      "title": "$config.default_playlist_id.title",
+      "description": "$config.default_playlist_id.description"
     },
     "default_volume": {
       "type": "integer",
-      "title": "Volume after start",
+      "title": "$config.default_volume.title",
       "minimum": 0,
       "maximum": 100,
-      "description": "Volume 0–100 when playback starts. Empty — leave the volume unchanged."
+      "description": "$config.default_volume.description"
     },
     "default_shuffle": {
       "type": "boolean",
-      "title": "Shuffle after start",
+      "title": "$config.default_shuffle.title",
       "default": false,
-      "description": "Enable shuffle on every playback start."
+      "description": "$config.default_shuffle.description"
     },
     "default_repeat": {
       "type": "string",
-      "title": "Repeat after start",
-      "enum": ["", "off", "track", "context"],
+      "title": "$config.default_repeat.title",
+      "enum": [
+        "",
+        "off",
+        "track",
+        "context"
+      ],
       "default": "",
-      "description": "off — disable, track — repeat the track, context — repeat the list. Empty — leave the mode unchanged."
+      "description": "$config.default_repeat.description"
     },
     "auto_transfer": {
       "type": "boolean",
-      "title": "Auto-transfer to device",
+      "title": "$config.auto_transfer.title",
       "default": true,
-      "description": "If nothing is playing, transfer playback to the configured device before running the command."
+      "description": "$config.auto_transfer.description"
     },
     "auto_launch_spotify": {
       "type": "boolean",
-      "title": "Launch Spotify automatically",
+      "title": "$config.auto_launch_spotify.title",
       "default": true,
-      "description": "If Spotify is closed, launch it on this computer before playback."
+      "description": "$config.auto_launch_spotify.description"
     },
     "spotify_path": {
       "type": "string",
-      "title": "Spotify.exe path",
-      "description": "Empty — detect Spotify automatically (regular or Store build). A folder or the executable itself may be given."
+      "title": "$config.spotify_path.title",
+      "description": "$config.spotify_path.description"
     },
     "launch_timeout_secs": {
       "type": "integer",
-      "title": "Launch wait, sec",
+      "title": "$config.launch_timeout_secs.title",
       "default": 60,
       "minimum": 5,
       "maximum": 90,
-      "description": "How many seconds to wait for Spotify to appear in the device list."
+      "description": "$config.launch_timeout_secs.description"
     },
     "market": {
       "type": "string",
-      "title": "Search market",
-      "description": "Country code (RU, US) for search. Empty — the account's country."
+      "title": "$config.market.title",
+      "description": "$config.market.description"
     },
     "search_limit": {
       "type": "integer",
-      "title": "Search limit",
+      "title": "$config.search_limit.title",
       "default": 10,
       "minimum": 1,
-      "maximum": 50,
-      "description": "How many search results to return by default, 1–50."
+      "maximum": 10,
+      "description": "$config.search_limit.description"
     },
     "playlist_public_default": {
       "type": "boolean",
-      "title": "Public playlist by default",
+      "title": "$config.playlist_public_default.title",
       "default": false,
-      "description": "Make new playlists visible to others unless the command says otherwise."
+      "description": "$config.playlist_public_default.description"
     },
     "login_timeout_secs": {
       "type": "integer",
-      "title": "Login timeout, sec",
+      "title": "$config.login_timeout_secs.title",
       "default": 90,
       "minimum": 30,
       "maximum": 300,
-      "description": "How many seconds to wait for the browser callback before offering manual link entry."
+      "description": "$config.login_timeout_secs.description"
+    },
+    "report_playback": {
+      "type": "boolean",
+      "title": "$config.report_playback.title",
+      "default": true,
+      "description": "$config.report_playback.description"
     }
   },
-  "required": ["client_id"]
+  "required": [
+    "client_id"
+  ]
 }
 '''

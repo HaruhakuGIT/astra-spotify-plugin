@@ -8,7 +8,7 @@ import time
 import urllib.parse
 import webbrowser
 
-from astra_plugin_sdk import BadArguments, Unauthorized, tool
+from astra_plugin_sdk import BadArguments, NotConfigured, PluginError, Unauthorized, Unavailable, tool
 
 from .. import auth
 from ..tokens import get_token_manager
@@ -16,57 +16,62 @@ from .base import ToolBase
 
 
 class ToolsService(ToolBase):
-    @tool("Начать вход в Spotify: откроет браузер, дождётся разрешения и сохранит токены.")
-    async def spotify_login(self) -> dict:
+    def __init__(self) -> None:
+        super().__init__()
+        self._pending: dict | None = None
+
+    @tool(
+        "Войти в Spotify: откроет браузер, дождётся разрешения и сохранит вход. "
+        "redirect_url — только для ручного завершения: полный адрес, на который перебросил браузер."
+    )
+    async def spotify_login(self, redirect_url: str = "") -> dict:
+        address = (redirect_url or "").strip()
+        if address:
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(address).query)
+            if not query:
+                raise BadArguments("В ссылке нет параметров — скопируй адрес целиком")
+            return await self._finish_login({key: values[0] for key, values in query.items()})
+
         settings = self._settings()
-        client_id = settings.client_id
-        redirect_uri = settings.redirect_uri
         verifier, challenge = auth.generate_pkce()
         state = secrets.token_urlsafe(16)
-        self._pending = {
-            "verifier": verifier,
-            "state": state,
-            "redirect_uri": redirect_uri,
-        }
-        url = auth.build_authorize_url(client_id, redirect_uri, state, challenge)
-        opened = {"ok": False}
-
-        def ready() -> None:
-            opened["ok"] = bool(webbrowser.open(url))
-
+        redirect_uri = settings.redirect_uri
+        url = auth.build_authorize_url(settings.client_id, redirect_uri, state, challenge)
+        self._pending = {"verifier": verifier, "state": state, "redirect_uri": redirect_uri}
         try:
             params = await asyncio.to_thread(
-                auth.run_loopback, redirect_uri, settings.login_timeout, ready
+                auth.run_loopback,
+                redirect_uri,
+                settings.login_timeout,
+                lambda: webbrowser.open(url),
+                state=state,
             )
-        except Exception:
-            if not opened["ok"]:
-                try:
-                    webbrowser.open(url)
-                except Exception:
-                    pass
-            return {
-                "status": "manual",
-                "url": url,
-                "message": (
-                    "Браузер не вернул ответ. Открой ссылку из url, разреши доступ "
-                    "и передай полный адрес, на который тебя перебросило, "
-                    "в spotify_login_finish."
-                ),
-            }
-        return await asyncio.to_thread(self._finish_login, params)
+        except auth.PortBusy as exc:
+            await asyncio.to_thread(webbrowser.open, url)
+            return self._manual(url, f"Браузер не сможет вернуть ответ: {exc}.")
+        except TimeoutError:
+            return self._manual(url, "Браузер не вернул ответ.")
+        return await self._finish_login(params)
 
-    @tool("Завершить вход вручную: передай полный адрес, на который перебросил браузер.")
-    async def spotify_login_finish(self, redirect_url: str) -> dict:
-        parsed = urllib.parse.urlparse((redirect_url or "").strip())
-        params = {
-            key: values[0] for key, values in urllib.parse.parse_qs(parsed.query).items()
+    @staticmethod
+    def _manual(url: str, reason: str) -> dict:
+        return {
+            "status": "manual",
+            "url": url,
+            "message": (
+                f"{reason} Открой ссылку из url, разреши доступ и передай полный адрес, "
+                "на который тебя перебросило, в spotify_login как redirect_url."
+            ),
         }
-        if not params:
-            raise BadArguments("В ссылке нет параметров — скопируй адрес целиком")
-        return await asyncio.to_thread(self._finish_login, params)
 
-    def _finish_login(self, params: dict) -> dict:
-        pending = getattr(self, "_pending", None)
+    async def _finish_login(self, params: dict) -> dict:
+        try:
+            return await asyncio.to_thread(self._exchange, params)
+        finally:
+            self.playback_changed()
+
+    def _exchange(self, params: dict) -> dict:
+        pending = self._pending
         if not pending:
             raise BadArguments("Сначала вызови spotify_login")
         if params.get("error"):
@@ -83,6 +88,10 @@ class ToolsService(ToolBase):
                 code,
                 pending["verifier"],
             )
+        except auth.AuthClientInvalid as exc:
+            raise NotConfigured("client_id", str(exc)) from exc
+        except auth.AuthUnavailable as exc:
+            raise Unavailable(str(exc)) from exc
         except auth.AuthError as exc:
             raise BadArguments(str(exc)) from exc
         get_token_manager().save({
@@ -98,13 +107,13 @@ class ToolsService(ToolBase):
     @tool("Состояние входа в Spotify: аккаунт, Premium, активное устройство и устройство из настроек.")
     async def spotify_status(self) -> dict:
         manager = get_token_manager()
-        if not manager.has_tokens():
+        if not await asyncio.to_thread(manager.has_tokens):
             return {"logged_in": False, "message": "Вход не выполнен"}
-        scopes = manager.scopes()
+        scopes = await asyncio.to_thread(manager.scopes)
 
         def _do(api):
             me = api.me()
-            devices = api.devices()
+            devices = api.devices.list()
             active = next((d for d in devices if d.get("active")), None)
             premium = api.premium(me)
             result = {
@@ -115,7 +124,7 @@ class ToolsService(ToolBase):
                 "premium_known": premium is not None,
                 "scopes": scopes,
                 "active_device": active,
-                "configured_device": api.configured_device(devices),
+                "configured_device": api.devices.configured(devices),
                 "devices": devices,
             }
             if premium is None:
@@ -129,7 +138,7 @@ class ToolsService(ToolBase):
             return await self._run(_do)
         except Unauthorized as exc:
             return {"logged_in": False, "message": str(exc)}
-        except Exception as exc:  # status must always answer
+        except PluginError as exc:  # status must always answer
             return {
                 "logged_in": True,
                 "checked": False,
@@ -139,6 +148,7 @@ class ToolsService(ToolBase):
 
     @tool("Выйти из Spotify: стереть сохранённые токены с этого компьютера.")
     async def spotify_logout(self) -> dict:
-        get_token_manager().clear()
+        await asyncio.to_thread(get_token_manager().clear)
         self._pending = None
+        self.playback_changed()
         return {"status": "ok", "message": "Токены стёрты"}

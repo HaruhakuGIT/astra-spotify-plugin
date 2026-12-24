@@ -1,188 +1,204 @@
-"""DPAPI-encrypted token storage with restricted ACLs.
+"""Spotify tokens in Windows Credential Manager.
 
-A token file in plain JSON is account access for anyone who gets the file.
-DPAPI ties the key to the Windows account and adds plugin entropy, so the blob
-does not open on another machine, under another user, or from another
-application of the same user without our salt. Malware running as the same
-user is out of scope for any local store.
+Windows encrypts the entry for the current user, keeps it on this computer and
+leaves nothing on disk for the plugin to look after.  Versions up to 0.3.1
+kept an encrypted file instead; :mod:`legacy_storage` reads it, and the first
+load moves it here, so nobody has to sign in again.
 """
 
 from __future__ import annotations
 
 import ctypes
 import json
-import os
-import subprocess
+import logging
 import sys
-import tempfile
 import threading
 from ctypes import wintypes
 
-ENTROPY = b"astra-spotify-control/v1"
-APP_DIR = os.path.join(
-    os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
-    "astra-spotify-control",
-)
-TOKEN_FILE = os.path.join(APP_DIR, "tokens.bin")
+from .legacy_storage import LegacyTokenFile, StorageBusy
 
-CRYPTPROTECT_UI_FORBIDDEN = 0x01
-CREATE_NO_WINDOW = 0x08000000
+__all__ = ["CredentialVault", "StorageBusy", "TokenStore"]
 
-_LOCK = threading.RLock()
+TARGET = "astra-music-control/spotify"
+
+_CRED_TYPE_GENERIC = 1
+_CRED_PERSIST_LOCAL_MACHINE = 2  # stays on this computer, does not roam
+_ERROR_NOT_FOUND = 1168
+#: CRED_MAX_CREDENTIAL_BLOB_SIZE
+MAX_BYTES = 5 * 512
+
+log = logging.getLogger(__name__)
 
 
-class _DataBlob(ctypes.Structure):
+class _Credential(ctypes.Structure):
     _fields_ = [
-        ("cbData", wintypes.DWORD),
-        ("pbData", ctypes.POINTER(ctypes.c_char)),
+        ("Flags", wintypes.DWORD),
+        ("Type", wintypes.DWORD),
+        ("TargetName", wintypes.LPWSTR),
+        ("Comment", wintypes.LPWSTR),
+        ("LastWritten", wintypes.FILETIME),
+        ("CredentialBlobSize", wintypes.DWORD),
+        ("CredentialBlob", ctypes.POINTER(ctypes.c_char)),
+        ("Persist", wintypes.DWORD),
+        ("AttributeCount", wintypes.DWORD),
+        ("Attributes", ctypes.c_void_p),
+        ("TargetAlias", wintypes.LPWSTR),
+        ("UserName", wintypes.LPWSTR),
     ]
 
 
 if sys.platform == "win32":
-    _crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
-    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _crypt32.CryptProtectData.argtypes = [
-        ctypes.POINTER(_DataBlob), wintypes.LPCWSTR, ctypes.POINTER(_DataBlob),
-        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DataBlob),
+    _advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    _advapi32.CredWriteW.argtypes = [ctypes.POINTER(_Credential), wintypes.DWORD]
+    _advapi32.CredWriteW.restype = wintypes.BOOL
+    _advapi32.CredReadW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.POINTER(_Credential)),
     ]
-    _crypt32.CryptProtectData.restype = wintypes.BOOL
-    _crypt32.CryptUnprotectData.argtypes = [
-        ctypes.POINTER(_DataBlob), ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(_DataBlob),
-        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DataBlob),
-    ]
-    _crypt32.CryptUnprotectData.restype = wintypes.BOOL
-    _kernel32.LocalFree.argtypes = [ctypes.c_void_p]
-    _kernel32.LocalFree.restype = ctypes.c_void_p
+    _advapi32.CredReadW.restype = wintypes.BOOL
+    _advapi32.CredDeleteW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+    _advapi32.CredDeleteW.restype = wintypes.BOOL
+    _advapi32.CredFree.argtypes = [ctypes.c_void_p]
+    _advapi32.CredFree.restype = None
 else:
-    _crypt32 = None
-    _kernel32 = None
+    _advapi32 = None
 
 
-def _blob(data: bytes):
-    buffer = ctypes.create_string_buffer(data, len(data) or 1)
-    return _DataBlob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char))), buffer
+class CredentialVault:
+    """One generic credential: bytes in, bytes out."""
 
+    def __init__(self, target: str = TARGET) -> None:
+        self.target = target
 
-def protect(data: bytes) -> bytes:
-    """Encrypt bytes for the current Windows user."""
-    if _crypt32 is None:
-        raise OSError("DPAPI доступен только на Windows")
-    in_blob, _keep_in = _blob(data)
-    entropy_blob, _keep_entropy = _blob(ENTROPY)
-    out_blob = _DataBlob()
-    ok = _crypt32.CryptProtectData(
-        ctypes.byref(in_blob), "astra-spotify-control", ctypes.byref(entropy_blob),
-        None, None, CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(out_blob),
-    )
-    if not ok:
-        raise OSError(ctypes.get_last_error(), "CryptProtectData failed")
-    try:
-        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
-    finally:
-        _kernel32.LocalFree(out_blob.pbData)
+    def read(self) -> bytes | None:
+        """The stored bytes, ``None`` when there are none."""
+        found = ctypes.POINTER(_Credential)()
+        if not self._api().CredReadW(self.target, _CRED_TYPE_GENERIC, 0, ctypes.byref(found)):
+            code = ctypes.get_last_error()
+            if code == _ERROR_NOT_FOUND:
+                return None
+            raise StorageBusy(code, "CredReadW failed")
+        try:
+            entry = found.contents
+            return ctypes.string_at(entry.CredentialBlob, entry.CredentialBlobSize)
+        finally:
+            _advapi32.CredFree(found)
 
-
-def unprotect(blob: bytes) -> bytes:
-    """Decrypt bytes written by :func:`protect` for this user."""
-    if _crypt32 is None:
-        raise OSError("DPAPI доступен только на Windows")
-    in_blob, _keep_in = _blob(blob)
-    entropy_blob, _keep_entropy = _blob(ENTROPY)
-    out_blob = _DataBlob()
-    ok = _crypt32.CryptUnprotectData(
-        ctypes.byref(in_blob), None, ctypes.byref(entropy_blob),
-        None, None, CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(out_blob),
-    )
-    if not ok:
-        raise OSError(ctypes.get_last_error(), "CryptUnprotectData failed")
-    try:
-        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
-    finally:
-        _kernel32.LocalFree(out_blob.pbData)
-
-
-def _restrict_acl(path: str) -> None:
-    """Leave only the current user on the file: no inheritance, full control."""
-    user = os.environ.get("USERNAME") or ""
-    domain = os.environ.get("USERDOMAIN") or ""
-    if not user:
-        return
-    who = f"{domain}\\{user}" if domain else user
-    try:
-        subprocess.run(
-            ["icacls", path, "/inheritance:r", "/grant:r", f"{who}:F"],
-            capture_output=True,
-            check=False,
-            timeout=15,
-            creationflags=CREATE_NO_WINDOW,
+    def write(self, data: bytes) -> None:
+        buffer = ctypes.create_string_buffer(data, len(data))
+        entry = _Credential(
+            Type=_CRED_TYPE_GENERIC,
+            TargetName=self.target,
+            Comment="Music Control for Astra: Spotify sign-in",
+            CredentialBlobSize=len(data),
+            CredentialBlob=ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)),
+            Persist=_CRED_PERSIST_LOCAL_MACHINE,
+            UserName="spotify",
         )
-    except Exception:
-        pass
+        if not self._api().CredWriteW(ctypes.byref(entry), 0):
+            raise OSError(ctypes.get_last_error(), "CredWriteW failed")
+
+    def delete(self) -> None:
+        if not self._api().CredDeleteW(self.target, _CRED_TYPE_GENERIC, 0):
+            code = ctypes.get_last_error()
+            if code != _ERROR_NOT_FOUND:
+                raise OSError(code, "CredDeleteW failed")
+
+    @staticmethod
+    def _api():
+        if _advapi32 is None:
+            raise OSError("Windows Credential Manager is only available on Windows")
+        return _advapi32
+
+
+def _encode(data: dict) -> bytes:
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(raw) > MAX_BYTES:
+        # Windows caps an entry. The access token lives for an hour and is
+        # bought again with the refresh token, so it is the part to leave out.
+        slim = {**data, "access_token": "", "expires_at": 0}
+        raw = json.dumps(slim, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return raw
+
+
+def _decode(raw: bytes) -> dict | None:
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _expires(data: dict) -> float:
+    try:
+        return float(data.get("expires_at") or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 class TokenStore:
-    """Versioned, atomically written, DPAPI-encrypted token blob."""
+    """The saved sign-in, wherever an earlier version left it."""
 
-    def __init__(self, path: str = TOKEN_FILE):
-        self.path = path
-
-    def exists(self) -> bool:
-        with _LOCK:
-            return os.path.exists(self.path)
+    def __init__(self, vault: CredentialVault | None = None, legacy: LegacyTokenFile | None = None) -> None:
+        self._vault = vault or CredentialVault()
+        self._legacy = legacy or LegacyTokenFile()
+        self._lock = threading.RLock()
 
     def load(self) -> dict | None:
-        with _LOCK:
-            if not os.path.exists(self.path):
-                return None
-            try:
-                with open(self.path, "rb") as handle:
-                    raw = handle.read()
-                data = json.loads(unprotect(raw).decode("utf-8"))
-            except Exception:
-                self._clear_locked()
-                return None
-            if not isinstance(data, dict):
-                self._clear_locked()
-                return None
-            return data
+        with self._lock:
+            raw = self._vault.read()
+            data = _decode(raw) if raw else None
+            if raw and data is None:
+                self._vault.delete()
+            return self._migrate(data) if self._legacy.exists() else data
 
     def save(self, data: dict) -> None:
-        with _LOCK:
-            directory = os.path.dirname(self.path) or "."
-            os.makedirs(directory, exist_ok=True)
-            payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            blob = protect(payload)
-            fd, temp = tempfile.mkstemp(prefix="tokens.", suffix=".tmp", dir=directory)
-            try:
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(blob)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                _restrict_acl(temp)
-                os.replace(temp, self.path)
-            except BaseException:
-                try:
-                    os.remove(temp)
-                except OSError:
-                    pass
-                raise
+        with self._lock:
+            self._vault.write(_encode(data))
+            self._drop_legacy()
 
     def clear(self) -> None:
-        with _LOCK:
-            self._clear_locked()
+        """Erase both copies: a file left behind would sign the user back in."""
+        with self._lock:
+            try:
+                self._legacy.delete()
+            finally:
+                self._vault.delete()
 
-    def _clear_locked(self) -> None:
-        if not os.path.exists(self.path):
-            return
+    # ── migration ──
+
+    def _migrate(self, current: dict | None) -> dict | None:
+        """Move the old file here.
+
+        The file goes only after the new entry has been read back.  Any
+        failure leaves it in place, and the next load tries again.
+        """
         try:
-            size = os.path.getsize(self.path)
-            with open(self.path, "r+b") as handle:
-                handle.write(b"\x00" * size)
-                handle.flush()
-                os.fsync(handle.fileno())
-        except Exception:
-            pass
+            old = self._legacy.load()
+        except StorageBusy:
+            if current is None:
+                raise
+            return current
+        if old is None:
+            return current
+        # Both exist after an interrupted migration, or when an older version
+        # was used in between: Spotify rotates tokens, so the newer one counts.
+        if current is not None and _expires(current) >= _expires(old):
+            self._drop_legacy()
+            return current
         try:
-            os.remove(self.path)
-        except OSError:
-            pass
+            raw = _encode(old)
+            self._vault.write(raw)
+            if self._vault.read() != raw:
+                raise OSError("the entry did not read back")
+        except OSError as exc:
+            log.warning("could not move the Spotify sign-in to Credential Manager, keeping the file: %s", exc)
+            return old
+        self._drop_legacy()
+        log.info("moved the Spotify sign-in to Windows Credential Manager")
+        return old
+
+    def _drop_legacy(self) -> None:
+        try:
+            self._legacy.delete()
+        except OSError as exc:
+            log.warning("could not remove the old token file: %s", exc)

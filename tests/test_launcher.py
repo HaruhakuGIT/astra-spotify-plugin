@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from astra_plugin_sdk import Unavailable
+from astra_plugin_sdk import RateLimited, Unavailable
 
 from spotify_control.launcher import (
     LAUNCH_COOLDOWN_SECS,
@@ -76,6 +76,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_exe_from_bare_command(self):
         self.assertEqual(exe_from_command(r"C:\Spotify\Spotify.exe --minimized"), r"C:\Spotify\Spotify.exe")
+        self.assertEqual(exe_from_command(r"C:\Program Files\Spotify\Spotify.exe %1"), r"C:\Program Files\Spotify\Spotify.exe")
         self.assertEqual(exe_from_command(""), "")
 
     def test_find_target_uses_configured_file(self):
@@ -214,6 +215,18 @@ class LauncherTests(unittest.TestCase):
             self.launcher.ensure_ready(devices, lambda items: None, timeout=3)
         self.assertIn("не появился", str(caught.exception))
         self.assertEqual(devices.call_count, 3)
+
+    def test_wait_skips_devices_that_refuse_playback(self):
+        activate = mock.Mock(side_effect=[False, False, True])
+        device = self.launcher.wait_for_device(lambda: [{"id": "pc"}], lambda items: items[0], 60, activate)
+        self.assertEqual(device["id"], "pc")
+        self.assertEqual(activate.call_count, 3)
+
+    def test_wait_survives_network_trouble(self):
+        devices = mock.Mock(side_effect=[Unavailable("blip"), RateLimited("slow", retry_after=7), [{"id": "pc"}]])
+        before = self.clock()
+        self.assertIsNotNone(self.launcher.wait_for_device(devices, lambda items: items[0], 60))
+        self.assertGreaterEqual(self.clock() - before, 7)
 
     def test_ensure_ready_store_waits_at_least_a_minute(self):
         self.launcher.is_running = mock.Mock(return_value=False)

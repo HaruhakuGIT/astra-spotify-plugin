@@ -6,14 +6,15 @@
 ## Что уже готово
 
 - `plugin.toml`: манифест, описание, автор `HaruhakuGIT`, лицензия MIT,
-  иконка `icon.svg`, `[config]` на 13 полей.
+  иконка `icon.svg`, `[config]` на 17 полей, тексты в `locales/` (en, ru).
 - `LICENSE`: MIT, владелец `HaruhakuGIT`.
-- `README.md`: пошаговая настройка, получение Client ID, вход, что умеет плагин,
+- `README.md`: страница плагина в Мастерской (до 16 КБ, без HTML, картинки только
+  из репозитория); `docs/GUIDE.md` и `docs/GUIDE.ru.md`: пошаговая настройка, вход,
   примеры фраз, проверка, ограничения, безопасность и типовые ошибки.
 - `docs/TECHNICAL.md`: архитектура, используемые эндпоинты, хранилище токенов.
 - `CHANGELOG.md`, `.gitignore`, `pyproject.toml`.
 - `CONTRIBUTING.md`, `SECURITY.md`, GitHub Actions CI и шаблон issue.
-- Тесты на `unittest` — 98 проверок, без обращений к живому Spotify.
+- Тесты на `unittest`, без обращений к живому Spotify.
 - Ни одной секретной строки в коде: Client ID вводится в настройках, токены
   лежат вне папки плагина.
 
@@ -39,13 +40,12 @@
 
 > Music Control для Астры управляет музыкой в Spotify: что играет, пауза,
 > перемотка, громкость, шаффл и повтор, устройства и очередь, поиск, создание
-> и правка плейлистов, лайки и библиотека — 33 инструмента. Если Spotify закрыт,
+> и правка плейлистов, лайки и библиотека, а ещё встроенный плеер Астры. Если Spotify закрыт,
 > плагин запустит его сам.
 >
 > Работает только через официальный Spotify Web API, без патчей клиента.
 > Вход по OAuth 2.0 с PKCE, client secret не нужен. Токены лежат в
-> `%LOCALAPPDATA%` в файле, зашифрованном Windows DPAPI с дополнительным ключом
-> плагина, с правами только для твоего пользователя.
+> Диспетчере учётных данных Windows и доступны только твоему пользователю.
 >
 > **Требуется:** Windows, Spotify Premium, запущенное приложение Spotify в том же
 > аккаунте и своё приложение в Spotify for Developers (Client ID).
@@ -53,29 +53,30 @@
 **Автор:** HaruhakuGIT
 **Категория:** Музыка
 **Права (permissions):** нет
-**Возможности:** `tools`
+**Возможности:** `tools`, `music_provider`
 
-## Публикация на GitHub
+## Как выпустить версию
 
-Репозиторий инициализирован локально, файлы закоммичены, создан тег `v0.3.1`,
-а `origin` указывает на `git@github.com:HaruhakuGIT/astra-spotify-plugin.git`.
-Если удалённый репозиторий пустой, осталось выполнить из корня проекта:
+Плагин уже есть в каталоге, репозиторий привязан строкой в
+`.well-known/astra-plugin-owner`: не меняй её, иначе релиз будет ждать модератора.
+Выпущенную версию исправить нельзя, только выпустить следующую.
 
-```powershell
-git push -u origin main
-git push --tags
-```
+1. Слить изменения в `main` и дождаться зелёного CI.
+2. В `main`, если версия ещё не поднята: `astra-plugin version X.Y.Z`, раздел
+   в `CHANGELOG.md`, коммит, `git push`.
+3. Проверить и выпустить:
 
-Если `origin` ещё не настроен:
+   ```powershell
+   astra-plugin publish --dry-run
+   astra-plugin publish
+   ```
 
-```powershell
-git remote add origin https://github.com/HaruhakuGIT/astra-spotify-plugin.git
-git push -u origin main
-git push --tags
-```
+   Команда спросит подтверждение, поставит тег `vX.Y.Z` и дождётся сборки
+   в GitHub Actions. Отправлять форму в панели не нужно: реестр сам найдёт тег
+   примерно за полчаса.
 
-После первого push запустится CI (`.github/workflows/ci.yml`): Windows,
-Python 3.12, `ruff` и 98 тестов.
+Версия сразу появится в каталоге с пометкой «не проверено модераторами».
+Пин в `release.yml` руками не менять: его обновляет `astra-plugin init-ci`.
 
 ## Перед сборкой
 
@@ -83,39 +84,37 @@ Python 3.12, `ruff` и 98 тестов.
 
    ```powershell
    $env:PYTHONPATH="src"; python -m unittest discover -s tests -v
-   ruff check src tests
+   ruff check .
    ```
 
 2. Проверить манифест и собрать бандл на машине с `astra-plugin` CLI:
 
    ```powershell
-   astra-plugin check
-   astra-plugin pack
+   astra-plugin check --strict
+   astra-plugin test
+   astra-plugin build
    ```
 
 3. Убедиться, что в бандл не попали лишние файлы:
    - нет `.venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.ruff_cache/`;
-   - нет `tokens.bin` (он и так лежит вне папки);
+   - нет `tokens.bin` от старых версий;
    - в `plugin.toml` нет твоих значений `device_id` и `default_playlist_id`.
 
-4. Прикрепить к GitHub Release файл
-   `music-control-<version>-noarch.astraplugin`.
-   Python-плагин собирается одним бандлом с target `noarch`. Нативные плагины
-   (Rust) дают по файлу на платформу: `linux-x64`, `windows-x64`, `macos-arm64`.
-   В обычном релизе это делает workflow `.github/workflows/release.yml`
-   автоматически; ручная загрузка нужна только при отладке.
+4. Бандл `music-control-<version>-noarch.astraplugin` собирает и прикладывает
+   к релизу `.github/workflows/release.yml`; вручную ничего не загружать.
 
 5. Убедиться, что `astra-plugin check --strict` проходит. В манифесте
    `plugin.description` должен быть на английском; русский текст карточки
-   хранится в README и в этом файле.
+   хранится в `locales/ru.json`. По правилам каталога описание обязано говорить,
+   что и куда плагин отправляет (Spotify Web API).
 
 ## Чек-лист перед отправкой
 
 - [x] автор и лицензия проставлены
-- [ ] публичный репозиторий создан, ссылка есть
+- [x] публичный репозиторий создан и привязан
 - [ ] скриншоты готовы
 - [ ] `astra-plugin check` без ошибок
 - [ ] тесты проходят: `python -m unittest discover -s tests`
-- [ ] `ruff check src tests` без замечаний
+- [ ] `ruff check .` без замечаний
 - [ ] плагин запускается на чистой машине: вход, пауза, плейлист, лайк
 - [ ] в README и `plugin.toml` нет личных id и путей

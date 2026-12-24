@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-from astra_plugin_sdk import BadArguments, NotFound, tool
+from typing import Literal, Optional
 
-from ..models import parse_position
-from .base import ToolBase, to_int
+from astra_plugin_sdk import BadArguments, tool
+
+from .. import models
+from .base import ToolBase, to_bool, to_int
+
+PlayKind = Literal["track", "album", "artist", "playlist"]
+RepeatMode = Literal["off", "track", "context"]
 
 
 class ToolsPlayback(ToolBase):
@@ -13,81 +18,97 @@ class ToolsPlayback(ToolBase):
     async def now_playing(self) -> dict:
         return await self._run(lambda api: api.now_playing())
 
-    @tool("Включить или продолжить воспроизведение. uri — конкретный трек, context_uri — плейлист или альбом.")
-    async def play(self, uri: str = "", context_uri: str = "") -> dict:
-        await self._run(lambda api: api.play(uri=uri, context_uri=context_uri))
-        return {"status": "ok", "message": "Играю"}
+    @tool(
+        "Включить музыку в Spotify. query — что включить словами («Daft Punk», «моя музыка для бега»), "
+        "type — что это: track, album, artist или playlist (сначала ищется среди моих плейлистов). "
+        "uri — вместо query, если есть ссылка или URI. offset — с какого трека начать альбом или плейлист, с нуля. "
+        "Без параметров — продолжить после паузы. Отдельный search перед этим не нужен."
+    )
+    async def play(
+        self, query: str = "", type: PlayKind = "track", uri: str = "", offset: int = 0
+    ) -> dict:
+        words, link = (query or "").strip(), (uri or "").strip()
+        kind = check_kind(type)
+        start = to_int(offset, "offset", default=0, minimum=0)
+
+        def _do(api):
+            if link or not words:
+                ref = api.play(link, start)
+                return {"uri": ref.uri} if ref else None
+            item = api.resolve(words, kind)
+            api.play(item["uri"], start)
+            return models.summary(item, kind)
+
+        started = await self._command(_do)
+        if started is None:
+            return {"status": "ok", "message": "Продолжаю"}
+        return {"status": "ok", "playing": started}
 
     @tool("Поставить воспроизведение на паузу.")
     async def pause(self) -> dict:
-        await self._run(lambda api: api.pause())
+        await self._command(lambda api: api.pause())
         return {"status": "ok", "message": "Пауза"}
 
     @tool("Следующий трек.")
     async def next_track(self) -> dict:
-        await self._run(lambda api: api.next_track())
+        await self._command(lambda api: api.next_track())
         return {"status": "ok"}
 
     @tool("Предыдущий трек.")
     async def prev_track(self) -> dict:
-        await self._run(lambda api: api.previous_track())
+        await self._command(lambda api: api.previous_track())
         return {"status": "ok"}
 
-    @tool("Перемотка трека. position_ms — миллисекунды, либо position строкой вида 1:30.")
-    async def seek(self, position_ms: int = 0, position: str = "") -> dict:
-        ms = parse_position(position_ms, position)
-        await self._run(lambda api: api.seek(ms))
+    @tool("Перемотка трека. position — время вида 1:30, либо position_ms — миллисекунды; 0 — в начало.")
+    async def seek(self, position: str = "", position_ms: Optional[int] = None) -> dict:
+        ms = models.parse_position(position_ms, position)
+        await self._command(lambda api: api.seek(ms))
         return {"status": "ok", "position_ms": ms}
 
-    @tool("Громкость плеера Spotify в процентах, от 0 до 100.")
-    async def set_volume(self, percent: int) -> dict:
-        value = to_int(percent, "Громкость", minimum=0, maximum=100)
-        await self._run(lambda api: api.volume(value))
+    @tool(
+        "Громкость Spotify. percent — точное значение от 0 до 100, "
+        "либо change — на сколько изменить: 10 — громче, -10 — тише."
+    )
+    async def set_volume(self, percent: Optional[int] = None, change: Optional[int] = None) -> dict:
+        if (percent is None) == (change is None):
+            raise BadArguments("Укажи либо percent, либо change")
+        if change is not None:
+            delta = to_int(change, "change", minimum=-100, maximum=100)
+            value = await self._command(lambda api: api.change_volume(delta))
+        else:
+            value = to_int(percent, "Громкость", minimum=0, maximum=100)
+            await self._command(lambda api: api.volume(value))
         return {"status": "ok", "volume_percent": value}
 
-    @tool("Включить или выключить шаффл.")
-    async def set_shuffle(self, on: bool) -> dict:
-        if isinstance(on, str):
-            on = on.strip().lower() in {"1", "true", "yes", "on"}
-        await self._run(lambda api: api.shuffle(bool(on)))
-        return {"status": "ok", "shuffle": bool(on)}
-
-    @tool("Режим повтора: off, track или context.")
-    async def set_repeat(self, mode: str) -> dict:
-        value = (mode or "").strip().lower()
-        if value not in ("off", "track", "context"):
-            raise BadArguments("Режим повтора: off, track или context")
-        await self._run(lambda api: api.repeat(value))
-        return {"status": "ok", "repeat": value}
-
-    @tool("Перевести воспроизведение на другое устройство Spotify — по имени или id. Без параметра — на устройство из настроек.")
-    async def transfer(self, device: str = "") -> dict:
-        query = (device or "").strip()
+    @tool(
+        "Шаффл и повтор. shuffle — включить или выключить перемешивание; "
+        "repeat — off, track (повтор трека) или context (повтор альбома или плейлиста)."
+    )
+    async def set_play_mode(
+        self, shuffle: Optional[bool] = None, repeat: Optional[RepeatMode] = None
+    ) -> dict:
+        if shuffle is None and repeat is None:
+            raise BadArguments("Укажи shuffle или repeat")
+        result: dict = {"status": "ok"}
+        if shuffle is not None:
+            result["shuffle"] = to_bool(shuffle, "shuffle")
+        if repeat is not None:
+            result["repeat"] = str(repeat).strip().lower()
+            if result["repeat"] not in ("off", "track", "context"):
+                raise BadArguments("Режим повтора: off, track или context")
 
         def _do(api):
-            devices = api.devices()
-            if query:
-                low = query.lower()
-                target = None
-                for item in devices:
-                    if item.get("id") == query or (item.get("name") or "").lower() == low:
-                        target = item
-                        break
-                if target is None:
-                    for item in devices:
-                        if low in (item.get("name") or "").lower():
-                            target = item
-                            break
-            else:
-                target = api.configured_device(devices)
-            if target is None or not target.get("id"):
-                raise NotFound("Не нашла такое устройство — открой Spotify и проверь вход")
-            api.transfer(target["id"])
-            return target
+            if "shuffle" in result:
+                api.shuffle(result["shuffle"])
+            if "repeat" in result:
+                api.repeat(result["repeat"])
 
-        target = await self._run(_do)
-        return {"status": "ok", "device": target.get("name", ""), "device_id": target.get("id", "")}
+        await self._command(_do)
+        return result
 
-    @tool("Запустить Spotify на этом компьютере, если он выключен.")
-    async def launch_spotify(self) -> dict:
-        return await self._run(lambda api: api.launch_spotify())
+
+def check_kind(value: str) -> str:
+    kind = str(value or "track").strip().lower()
+    if kind not in ("track", "album", "artist", "playlist"):
+        raise BadArguments("type: track, album, artist или playlist")
+    return kind

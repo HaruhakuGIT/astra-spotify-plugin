@@ -4,7 +4,7 @@ The Spotify Web API cannot wake a closed client.  This module fills that gap on
 Windows: it finds an installed Spotify (classic installer or Microsoft Store),
 starts it detached, and waits for the computer to appear in ``/me/player/devices``.
 
-Nothing here talks to Spotify by itself — the caller passes two callables, so the
+Nothing here talks to Spotify by itself — the caller passes callables, so the
 launcher stays testable and does not depend on the HTTP client.
 """
 
@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from astra_plugin_sdk import Unavailable
+from astra_plugin_sdk import RateLimited, Unavailable
 
 SPOTIFY_IMAGE = "Spotify.exe"
 STORE_PACKAGE = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0"
@@ -26,7 +26,7 @@ STORE_AUMID = f"{STORE_PACKAGE}!Spotify"
 
 POLL_INTERVAL = 1.5
 RUNNING_CACHE_SECS = 3.0
-LAUNCH_COOLDOWN_SECS = 60.0
+LAUNCH_COOLDOWN_SECS = 30.0
 STORE_MIN_TIMEOUT = 60.0
 
 TargetKind = str
@@ -49,6 +49,9 @@ def exe_from_command(command: str) -> str:
     if text.startswith('"'):
         end = text.find('"', 1)
         return text[1:end] if end > 0 else ""
+    end = text.lower().find(".exe")
+    if end > 0:  # an unquoted path may contain spaces
+        return text[: end + 4]
     return text.split(" ", 1)[0]
 
 
@@ -256,10 +259,14 @@ class SpotifyLauncher:
         devices: Callable[[], list[dict]],
         configured: Callable[[list[dict]], dict | None],
         *,
+        activate: Callable[[dict], bool] | None = None,
         exe_path: str = "",
         timeout: float = 60.0,
-    ) -> dict | None:
-        """Make sure Spotify runs and returns its device, or raise ``Unavailable``."""
+    ) -> dict:
+        """Make sure Spotify runs and return its device, or raise ``Unavailable``.
+
+        ``activate`` moves playback to a candidate and says whether that worked.
+        """
         was_running = self.is_running(fresh=True)
         target = self.find_target(exe_path)
         if target is not None and target.kind == "store":
@@ -282,7 +289,7 @@ class SpotifyLauncher:
             elif not was_running:
                 started_recently = True
 
-        device = self.wait_for_device(devices, configured, timeout)
+        device = self.wait_for_device(devices, configured, timeout, activate)
         if device is not None:
             return device
 
@@ -291,7 +298,7 @@ class SpotifyLauncher:
             raise Unavailable(
                 f"Spotify запущен, но не появился как устройство за {seconds} с. "
                 "Проверь, что приложение открыто и выполнен вход в тот же аккаунт; "
-                "для медленного старта увеличь «Launch wait, sec»."
+                "для медленного старта увеличь «Ожидание запуска, сек» в настройках."
             )
         raise Unavailable(
             f"Spotify не запустился за {seconds} с. "
@@ -303,18 +310,30 @@ class SpotifyLauncher:
         devices: Callable[[], list[dict]],
         configured: Callable[[list[dict]], dict | None],
         timeout: float,
+        activate: Callable[[dict], bool] | None = None,
     ) -> dict | None:
-        """Poll the device list until a usable target appears or time runs out."""
+        """Poll the device list until a usable target appears or time runs out.
+
+        Being listed is not enough: Spotify keeps a closed client in the list
+        for a while.  A candidate ``activate`` refuses is such a stale entry,
+        so the wait goes on until the real client comes up.
+        """
         deadline = self._clock() + max(0.0, float(timeout))
         while True:
-            current = devices() or []
-            target = configured(current)
-            if target and target.get("id") and not target.get("restricted"):
-                return target
+            pause = POLL_INTERVAL
+            try:
+                target = configured(devices() or [])
+                if target and target.get("id") and not target.get("restricted"):
+                    if activate is None or activate(target):
+                        return target
+            except RateLimited as exc:
+                pause = max(pause, exc.retry_after or 0.0)
+            except Unavailable:
+                pass  # a network blip must not cancel the launch
             remaining = deadline - self._clock()
             if remaining <= 0:
                 return None
-            self._sleep(min(POLL_INTERVAL, remaining))
+            self._sleep(min(pause, remaining))
 
     # ── Windows process flags ──
 

@@ -25,7 +25,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(Settings({"client_id": "  abc "}).client_id, "abc")
 
     def test_integer_is_clamped_and_typed(self):
-        self.assertEqual(Settings({"search_limit": "999"}).search_limit, 50)
+        self.assertEqual(Settings({"search_limit": "999"}).search_limit, 10)
         self.assertEqual(Settings({"search_limit": "0"}).search_limit, 1)
         self.assertEqual(Settings({"search_limit": "oops"}).search_limit, 10)
         self.assertEqual(Settings({"search_limit": 7}).search_limit, 7)

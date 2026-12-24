@@ -12,8 +12,8 @@ import base64
 import hashlib
 import http.server
 import secrets
+import socket
 import threading
-import time
 import urllib.parse
 from collections.abc import Callable
 
@@ -36,7 +36,23 @@ SCOPES = [
 
 
 class AuthError(Exception):
-    """Spotify refused the code exchange or the refresh."""
+    """The token endpoint did not return tokens."""
+
+
+class AuthRejected(AuthError):
+    """``invalid_grant``: the code or refresh token is dead for good."""
+
+
+class AuthClientInvalid(AuthError):
+    """``invalid_client``: Spotify does not know this Client ID."""
+
+
+class AuthUnavailable(AuthError):
+    """Network trouble or a Spotify outage; the saved tokens are still good."""
+
+
+class PortBusy(Exception):
+    """Another program already listens on the loopback port."""
 
 
 def _b64(raw: bytes) -> str:
@@ -66,13 +82,25 @@ def _token_request(data: dict) -> dict:
     try:
         response = requests.post(TOKEN_URL, data=data, timeout=15)
     except requests.RequestException as exc:
-        raise AuthError("Spotify не отвечает — проверь интернет") from exc
-    if response.status_code >= 400:
-        raise AuthError("Spotify отказал во входе — начни вход заново")
+        raise AuthUnavailable("Spotify не отвечает — проверь интернет") from exc
+    status = response.status_code
+    if status >= 500 or status == 429:
+        raise AuthUnavailable("Spotify временно недоступен — попробуй чуть позже")
     try:
-        return response.json()
-    except ValueError as exc:
-        raise AuthError("Spotify вернул непонятный ответ") from exc
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if status >= 400:
+        reason = payload.get("error") if isinstance(payload, dict) else None
+        if reason == "invalid_grant":
+            raise AuthRejected("Spotify отказал во входе — начни вход заново")
+        if reason == "invalid_client":
+            raise AuthClientInvalid("Spotify не знает такой Client ID — проверь его в настройках")
+        raise AuthError(f"Spotify отказал во входе (ошибка {status})")
+    if not isinstance(payload, dict) or not payload.get("access_token"):
+        # A captive portal answers 200 with its own HTML page.
+        raise AuthUnavailable("Spotify вернул непонятный ответ")
+    return payload
 
 
 def exchange_code(client_id: str, redirect_uri: str, code: str, verifier: str) -> dict:
@@ -93,12 +121,39 @@ def refresh_tokens(client_id: str, refresh_token: str) -> dict:
     })
 
 
+class _LoopbackServer(http.server.HTTPServer):
+    """A server that refuses to share its port.
+
+    ``HTTPServer`` sets ``SO_REUSEADDR``, which on Windows lets two programs
+    bind one port: the redirect then lands in the other one and sign-in hangs.
+    """
+
+    allow_reuse_address = False
+
+    def __init__(self, address, handler) -> None:
+        self.done = threading.Event()
+        self.result: dict | None = None
+        super().__init__(address, handler)
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+
 def run_loopback(
     redirect_uri: str,
     timeout: float = 90.0,
     on_ready: Callable[[], object] | None = None,
+    *,
+    state: str | None = None,
 ) -> dict:
-    """Wait for the OAuth redirect on the loopback port and return its query."""
+    """Wait for the OAuth redirect on the loopback port and return its query.
+
+    With ``state``, a request carrying a different one is refused and the wait
+    goes on, so a stray page cannot end the sign-in.
+    """
     parsed = urllib.parse.urlparse(redirect_uri)
     host = parsed.hostname or "127.0.0.1"
     port = parsed.port or 8888
@@ -112,9 +167,13 @@ def run_loopback(
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self.server.result = {
-                key: values[0] for key, values in urllib.parse.parse_qs(got.query).items()
-            }
+            query = {key: values[0] for key, values in urllib.parse.parse_qs(got.query).items()}
+            if state is not None and query.get("state") != state:
+                self.send_response(400)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.server.result = query
             body = (
                 "<!doctype html><html lang='ru'><meta charset='utf-8'>"
                 "<title>Астра</title><body style='font-family:sans-serif;padding:40px'>"
@@ -131,9 +190,10 @@ def run_loopback(
         def log_message(self, *args):
             pass
 
-    server = http.server.HTTPServer((host, port), Handler)
-    server.done = threading.Event()
-    server.result = None
+    try:
+        server = _LoopbackServer((host, port), Handler)
+    except OSError as exc:
+        raise PortBusy(f"порт {port} занят") from exc
     thread = threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True
     )
@@ -141,9 +201,7 @@ def run_loopback(
         thread.start()
         if on_ready is not None:
             on_ready()
-        deadline = time.time() + timeout
-        while time.time() < deadline and not server.done.is_set():
-            server.done.wait(0.5)
+        server.done.wait(timeout)
         result = server.result
     finally:
         server.shutdown()

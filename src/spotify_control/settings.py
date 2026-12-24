@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from astra_plugin_sdk import NotConfigured
 
+#: Spotify caps ``GET /search`` at 10 results since February 2026.
+SEARCH_LIMIT_MAX = 10
 DEFAULT_REDIRECT_URI = "http://127.0.0.1:8888/callback"
-_RETRY_MODES = ("off", "track", "context")
+_REPEAT_MODES = ("off", "track", "context")
 
 
 class Settings:
@@ -77,7 +79,7 @@ class Settings:
 
     @property
     def search_limit(self) -> int:
-        return self.integer("search_limit", 10, minimum=1, maximum=50)
+        return self.integer("search_limit", SEARCH_LIMIT_MAX, minimum=1, maximum=SEARCH_LIMIT_MAX)
 
     @property
     def volume(self) -> int | None:
@@ -112,8 +114,12 @@ class Settings:
     @property
     def repeat(self) -> str:
         mode = self.text("default_repeat").lower()
-        return mode if mode in _RETRY_MODES else ""
+        return mode if mode in _REPEAT_MODES else ""
 
     @property
     def public_playlists(self) -> bool:
         return self.flag("playlist_public_default", False)
+
+    @property
+    def report_playback(self) -> bool:
+        return self.flag("report_playback", True)

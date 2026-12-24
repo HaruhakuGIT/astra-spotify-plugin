@@ -3,9 +3,10 @@ import time
 import unittest
 from unittest import mock
 
-from astra_plugin_sdk import Unauthorized
+from astra_plugin_sdk import NotConfigured, Unauthorized, Unavailable
 
-from spotify_control.auth import AuthError
+from spotify_control.auth import AuthClientInvalid, AuthRejected, AuthUnavailable
+from spotify_control.storage import StorageBusy
 from spotify_control.tokens import TokenManager
 
 
@@ -65,11 +66,52 @@ class TokenManagerTests(unittest.TestCase):
         manager = TokenManager(store)
         with mock.patch(
             "spotify_control.tokens.auth.refresh_tokens",
-            side_effect=AuthError("no"),
+            side_effect=AuthRejected("no"),
         ):
             with self.assertRaises(Unauthorized):
                 manager.access_token("client")
         self.assertTrue(store.cleared)
+
+    def test_outage_keeps_the_sign_in(self):
+        store = FakeStore(expired())
+        manager = TokenManager(store)
+        with mock.patch("spotify_control.tokens.auth.refresh_tokens", side_effect=AuthUnavailable("offline")):
+            with self.assertRaises(Unavailable):
+                manager.access_token("client")
+        self.assertFalse(store.cleared)
+        self.assertTrue(manager.has_tokens())
+
+    def test_wrong_client_id_keeps_the_sign_in(self):
+        store = FakeStore(expired())
+        with mock.patch("spotify_control.tokens.auth.refresh_tokens", side_effect=AuthClientInvalid("no")):
+            with self.assertRaises(NotConfigured):
+                TokenManager(store).access_token("client")
+        self.assertFalse(store.cleared)
+
+    def test_busy_file_is_not_a_sign_out(self):
+        store = FakeStore(expired())
+        store.load = mock.Mock(side_effect=StorageBusy("locked"))
+        with self.assertRaises(Unavailable):
+            TokenManager(store).access_token("client")
+        self.assertFalse(store.cleared)
+
+    def test_rotated_token_survives_a_failed_save(self):
+        store = FakeStore(expired())
+        store.save = mock.Mock(side_effect=OSError("disk full"))
+        manager = TokenManager(store)
+        answer = {"access_token": "new", "expires_in": 0.001, "refresh_token": "rotated"}
+        with mock.patch("spotify_control.tokens.auth.refresh_tokens", return_value=answer) as refresh, \
+                self.assertLogs("spotify_control.tokens", "WARNING"):
+            manager.access_token("client")
+            manager.access_token("client")
+        self.assertEqual([call.args[1] for call in refresh.call_args_list], ["old-refresh", "rotated"])
+
+    def test_late_401_does_not_refresh_twice(self):
+        manager = TokenManager(FakeStore(expired(expires_at=time.time() + 3600, access_token="fresh")))
+        manager.access_token("client")
+        with mock.patch("spotify_control.tokens.auth.refresh_tokens") as refresh:
+            self.assertEqual(manager.force_refresh("client", "older"), "fresh")
+        refresh.assert_not_called()
 
     def test_concurrent_refresh_happens_once(self):
         store = FakeStore(expired())

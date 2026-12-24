@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from astra_plugin_sdk import BadArguments
 
+_BAD_POSITION = "Не удалось понять позицию — нужен формат 1:30"
+
 
 def _names(items) -> str:
     return ", ".join(str(a.get("name", "")) for a in (items or []) if a)
@@ -43,7 +45,6 @@ def artist(data) -> dict | None:
     return {
         "uri": data.get("uri", ""),
         "name": data.get("name", ""),
-        "followers": (data.get("followers") or {}).get("total", 0),
     }
 
 
@@ -75,70 +76,50 @@ def device(data) -> dict | None:
     }
 
 
-def search_results(data, kind: str) -> list[dict]:
+_BY_KIND = {"track": track, "episode": track, "album": album, "artist": artist, "playlist": playlist}
+
+
+def search_items(data, kind: str) -> list[dict]:
+    """The raw hits of a search; Spotify pads playlist results with nulls."""
     section = (data or {}).get(kind + "s") or {}
-    out: list[dict] = []
-    for item in section.get("items", []) or []:
-        if not item:
-            continue
-        if kind == "track":
-            out.append({"type": "track", **(track(item) or {})})
-        elif kind == "album":
-            out.append({"type": "album", **(album(item) or {})})
-        elif kind == "artist":
-            out.append({"type": "artist", **(artist(item) or {})})
-        elif kind == "playlist":
-            out.append({"type": "playlist", **(playlist(item) or {})})
-    return out
+    return [item for item in section.get("items") or [] if item]
 
 
-def to_uri(value: str) -> str:
-    """A track URI from a full URI or a bare id."""
-    value = (value or "").strip()
-    if value.startswith("spotify:"):
-        return value
-    return f"spotify:track:{value}"
+def summary(item: dict, kind: str) -> dict:
+    """One search hit as a short dict."""
+    return {"type": kind, **(_BY_KIND[kind](item) or {})}
 
 
-def playlist_uri(value: str) -> str:
-    value = (value or "").strip()
-    if value.startswith("spotify:"):
-        return value
-    return f"spotify:playlist:{value}"
+def artwork(item) -> str:
+    """The widest cover of a track, album, artist or playlist."""
+    item = item or {}
+    images = item.get("images") or (item.get("album") or {}).get("images") or (item.get("show") or {}).get("images")
+    return next((str(image["url"]) for image in images or [] if image and image.get("url")), "")
 
 
-def context_uri(value: str) -> str:
-    value = (value or "").strip()
-    if value.startswith("spotify:"):
-        return value
-    return f"spotify:playlist:{value}"
+def parse_position(position_ms, position: str = "") -> int:
+    """Milliseconds from either an integer or a 1:30 / 1:02:03 string.
 
-
-def item_id(value: str) -> str:
-    return (value or "").strip().rsplit(":", 1)[-1]
-
-
-def parse_position(position_ms, position: str) -> int:
-    """Milliseconds from either an integer or a 1:30 / 1:02:03 string."""
-    if position_ms not in (None, ""):
+    The string wins when both are given.
+    """
+    text = str(position or "").strip()
+    if text:
         try:
-            milliseconds = int(position_ms)
-        except (TypeError, ValueError) as exc:
-            raise BadArguments("position_ms должно быть числом") from exc
-        if milliseconds > 0:
-            return milliseconds
-    text = (position or "").strip()
-    if not text:
-        raise BadArguments("Укажи position_ms или position вида 1:30")
-    parts = text.split(":")
+            nums = [int(part) for part in text.split(":")]
+        except ValueError as exc:
+            raise BadArguments(_BAD_POSITION) from exc
+        if len(nums) > 3 or min(nums) < 0:
+            raise BadArguments(_BAD_POSITION)
+        seconds = 0
+        for number in nums:
+            seconds = seconds * 60 + number
+        return seconds * 1000
+    if position_ms in (None, ""):
+        raise BadArguments("Укажи position вида 1:30 или position_ms")
     try:
-        nums = [int(part) for part in parts]
-    except ValueError as exc:
-        raise BadArguments("Не поняла позицию — нужен формат 1:30") from exc
-    if len(nums) == 1:
-        return nums[0] * 1000
-    if len(nums) == 2:
-        return (nums[0] * 60 + nums[1]) * 1000
-    if len(nums) == 3:
-        return (nums[0] * 3600 + nums[1] * 60 + nums[2]) * 1000
-    raise BadArguments("Не поняла позицию — нужен формат 1:30")
+        milliseconds = int(position_ms)
+    except (TypeError, ValueError) as exc:
+        raise BadArguments("position_ms должно быть числом") from exc
+    if milliseconds < 0:
+        raise BadArguments("Позиция не может быть отрицательной")
+    return milliseconds

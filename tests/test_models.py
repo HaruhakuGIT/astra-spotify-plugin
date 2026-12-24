@@ -56,17 +56,11 @@ class ModelsTests(unittest.TestCase):
         with self.assertRaises(BadArguments):
             models.parse_position(None, "")
 
-    def test_uri_helpers(self):
-        self.assertEqual(models.to_uri("abc"), "spotify:track:abc")
-        self.assertEqual(models.to_uri("spotify:album:abc"), "spotify:album:abc")
-        self.assertEqual(models.playlist_uri("abc"), "spotify:playlist:abc")
-        self.assertEqual(models.item_id("spotify:track:abc"), "abc")
-
     def test_search_results(self):
         payload = {"tracks": {"items": [
             {"uri": "spotify:track:1", "name": "A", "artists": [], "album": {}, "duration_ms": 1}
         ]}}
-        result = models.search_results(payload, "track")
+        result = [models.summary(item, "track") for item in models.search_items(payload, "track")]
         self.assertEqual(result[0]["type"], "track")
         self.assertEqual(result[0]["name"], "A")
 

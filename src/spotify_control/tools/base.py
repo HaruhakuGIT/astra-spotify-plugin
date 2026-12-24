@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 
 from astra_plugin_sdk import BadArguments
 
 from ..client import SpotifyClient
 from ..settings import Settings
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off", ""}
 
 
 def to_int(value, name: str, *, minimum=None, maximum=None, default=None) -> int:
@@ -45,27 +47,38 @@ def as_uris(value) -> list[str]:
     return uris
 
 
+def to_bool(value, name: str) -> bool:
+    """A real boolean: models sometimes send the string "false"."""
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in _TRUE:
+            return True
+        if text in _FALSE:
+            return False
+        raise BadArguments(f"{name}: нужно true или false")
+    return bool(value)
+
+
 class ToolBase:
     """Base for every tool mixin. It is also the plugin's super().__init__ path."""
 
-    _client_lock = threading.Lock()
-
     def __init__(self) -> None:
         super().__init__()
-        self._spotify_client: SpotifyClient | None = None
+        self._spotify = SpotifyClient(self._settings)
 
     def _settings(self) -> Settings:
         return Settings(self.config or {})
 
-    def _spotify(self) -> SpotifyClient:
-        client = self._spotify_client
-        if client is None:
-            with ToolBase._client_lock:
-                client = self._spotify_client
-                if client is None:
-                    client = SpotifyClient(lambda: Settings(self.config or {}))
-                    self._spotify_client = client
-        return client
-
     async def _run(self, fn):
-        return await asyncio.to_thread(fn, self._spotify())
+        """Run a blocking client call off the event loop."""
+        return await asyncio.to_thread(fn, self._spotify)
+
+    async def _command(self, fn):
+        """``_run`` for a call that changes what plays; Astra's player follows."""
+        try:
+            return await self._run(fn)
+        finally:
+            self.playback_changed()
+
+    def playback_changed(self) -> None:
+        """Hook for :class:`~spotify_control.music.MusicProvider`."""
