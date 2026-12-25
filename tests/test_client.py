@@ -1,5 +1,4 @@
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from astra_plugin_sdk import BadArguments, NotFound, Unauthorized, Unavailable
@@ -23,14 +22,6 @@ class FakeLauncher:
         if activate is not None:
             assert activate(self.device)
         return self.device
-
-    def launch_now(self, exe_path=""):
-        if self.error is not None:
-            raise self.error
-        return {
-            "already_running": False,
-            "target": SimpleNamespace(label="Spotify", kind="exe"),
-        }
 
 
 class FakeResponse:
@@ -385,13 +376,6 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             client.play("spotify:track:1")
         self.assertEqual(len(client.transport.session.calls), 1)
-
-    def test_launch_spotify_reports_result(self):
-        client = self.make([])
-        result = client.launch_spotify()
-        self.assertEqual(result["status"], "ok")
-        self.assertFalse(result["already_running"])
-        self.assertEqual(result["kind"], "exe")
 
     # ── premium detection ──
 

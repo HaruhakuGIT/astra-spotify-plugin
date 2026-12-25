@@ -151,6 +151,38 @@ class Devices:
         )
         return True
 
+    def launch(self) -> dict:
+        """Open Spotify on this computer and return its device once it is ready.
+
+        Answering earlier would be a trap: the assistant looks at the still
+        empty device list and gives up.  Whatever already plays elsewhere is
+        left alone.
+        """
+        settings = self._settings()
+
+        def ready(device: dict) -> bool:
+            if device.get("active") or not settings.auto_transfer:
+                return True
+            if any(item.get("active") for item in self.list()):
+                return True
+            try:
+                return self.activate(device, LAUNCH_VERIFY_SECS)
+            except BadArguments:
+                return True  # no Premium: it is open, which is all that was asked
+
+        return self._launcher.ensure_ready(
+            self.list,
+            self._local,
+            activate=ready,
+            exe_path=settings.spotify_path,
+            timeout=settings.launch_timeout,
+        )
+
+    def _local(self, devices: list[dict]) -> dict | None:
+        """This computer, never a phone that happens to be playing."""
+        computers = [item for item in devices if _available(item) and _is_computer(item)]
+        return next((item for item in computers if self.is_local(item)), None) or next(iter(computers), None)
+
     def activate(self, device: dict, verify_secs: float | None = None) -> bool:
         """Transfer playback and check that the device really took it.
 

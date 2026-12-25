@@ -201,17 +201,14 @@ class SpotifyClient:
         self.request("POST", "/me/player/queue", params={"uri": refs.item_uri(uri)})
 
     def launch_spotify(self) -> dict:
-        """Explicitly start the local client (the ``launch_spotify`` tool)."""
-        result = self._launcher.launch_now(self._settings().spotify_path)
-        if result["already_running"]:
-            return {"status": "ok", "already_running": True, "message": "Spotify уже запущен"}
-        target = result["target"]
+        """Open the local client and wait until it can play (the ``launch_spotify`` tool)."""
+        already_running = self._launcher.is_running(fresh=True)
+        device = self.devices.launch()
         return {
             "status": "ok",
-            "already_running": False,
-            "message": "Запускаю Spotify",
-            "path": target.label,
-            "kind": target.kind,
+            "already_running": already_running,
+            "device": device.get("name") or "",
+            "message": "Spotify открыт и готов. Музыку включает play.",
         }
 
     # ── search ──

@@ -12,7 +12,7 @@ class ToolsDevices(ToolBase):
     @tool("Список устройств Spotify: id, имя, тип, активное.")
     async def list_devices(self) -> dict:
         devices = await self._run(lambda api: api.devices.list())
-        return {"devices": devices, "count": len(devices)}
+        return {"devices": devices, "count": len(devices), **self._idle_note(devices)}
 
     @tool(
         "Перевести воспроизведение на другое устройство Spotify — по имени или id. "
@@ -27,7 +27,10 @@ class ToolsDevices(ToolBase):
         target = await self._command(_do)
         return {"status": "ok", "device": target.get("name", ""), "device_id": target.get("id", "")}
 
-    @tool("Запустить Spotify на этом компьютере, если он выключен. Перед play не нужен: play запустит его сам.")
+    @tool(
+        "Открыть Spotify на этом компьютере и дождаться, пока он будет готов (до минуты). Музыку не включает. "
+        "Чтобы включить музыку, сразу вызывай play: он сам откроет Spotify и дождётся."
+    )
     async def launch_spotify(self) -> dict:
         return await self._command(lambda api: api.launch_spotify())
 

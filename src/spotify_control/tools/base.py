@@ -9,6 +9,13 @@ from astra_plugin_sdk import BadArguments
 from ..client import SpotifyClient
 from ..settings import Settings
 
+#: Told to the assistant next to an empty device list, which it used to read as
+#: "cannot play" and give up while Spotify was only closed or still loading.
+NOTHING_ACTIVE = (
+    "Активного устройства нет — это не ошибка: Spotify закрыт или молчит. "
+    "Чтобы включить музыку, вызови play: он сам подготовит устройство."
+)
+
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off", ""}
 
@@ -79,6 +86,13 @@ class ToolBase:
             return await self._run(fn)
         finally:
             self.playback_changed()
+
+    def _idle_note(self, devices: list[dict]) -> dict:
+        """The hint for an answer where nothing is active, if play can fix that."""
+        settings = self._settings()
+        if any(item.get("active") for item in devices) or not (settings.auto_transfer and settings.auto_launch_spotify):
+            return {}
+        return {"note": NOTHING_ACTIVE}
 
     def playback_changed(self) -> None:
         """Hook for :class:`~spotify_control.music.MusicProvider`."""

@@ -1,7 +1,7 @@
 [plugin]
 id = "music-control"
 name = "Music Control"
-version = "0.4.0"
+version = "0.4.1"
 description = "Just say what to play and Spotify plays it: songs, playlists, volume, likes. Your commands and searches are sent to Spotify. Needs Windows, Spotify Premium and a free Client ID (guide included)."
 author = "HaruhakuGIT"
 license = "MIT"

@@ -22,7 +22,8 @@ class ToolsPlayback(ToolBase):
         "Включить музыку в Spotify. query — что включить словами («Daft Punk», «моя музыка для бега»), "
         "type — что это: track, album, artist или playlist (сначала ищется среди моих плейлистов). "
         "uri — вместо query, если есть ссылка или URI. offset — с какого трека начать альбом или плейлист, с нуля. "
-        "Без параметров — продолжить после паузы. Отдельный search перед этим не нужен."
+        "Без параметров — продолжить то, что играло («включи музыку»). Если Spotify закрыт, откроет его и дождётся. "
+        "Отдельные search, spotify_status и launch_spotify перед этим не нужны."
     )
     async def play(
         self, query: str = "", type: PlayKind = "track", uri: str = "", offset: int = 0

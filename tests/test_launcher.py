@@ -241,23 +241,6 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("60 с", str(caught.exception))
         self.assertGreaterEqual(devices.call_count, 40)
 
-    # ── explicit launch ──
-
-    def test_launch_now_reports_already_running(self):
-        self.launcher.is_running = mock.Mock(return_value=True)
-        result = self.launcher.launch_now()
-        self.assertTrue(result["already_running"])
-
-    def test_launch_now_returns_target(self):
-        self.launcher.is_running = mock.Mock(return_value=False)
-        self.launcher.find_target = mock.Mock(return_value=LaunchTarget("exe", "x", "x"))
-        self.launcher.launch = mock.Mock(return_value=True)
-
-        result = self.launcher.launch_now()
-
-        self.assertFalse(result["already_running"])
-        self.assertEqual(result["target"].kind, "exe")
-
 
 if __name__ == "__main__":
     unittest.main()

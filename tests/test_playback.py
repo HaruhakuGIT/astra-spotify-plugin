@@ -3,7 +3,7 @@
 import unittest
 from unittest import mock
 
-from astra_plugin_sdk import BadArguments, NotFound
+from astra_plugin_sdk import BadArguments, NotFound, Unavailable
 from support import FakeResponse, make_client
 
 from spotify_control import client as client_module
@@ -62,20 +62,25 @@ class StaleDeviceTests(unittest.TestCase):
         self.now = 0.0
         self.launched = []
         self.active = False
+        self.listed = True
+        self.others = []
         for module in (client_module, devices_module):
             for name, fake in (("monotonic", lambda: self.now), ("sleep", self.sleep)):
                 patcher = mock.patch.object(module.time, name, fake)
                 patcher.start()
                 self.addCleanup(patcher.stop)
+        self.client = make_client(launcher=self.new_launcher())
+        self.client.transport.request = self.spotify
+        self.requests = 0
+
+    def new_launcher(self):
         launcher = SpotifyLauncher(
             platform="win32", clock=lambda: self.now, sleep=self.sleep,
             run=lambda *a, **k: mock.Mock(stdout="Spotify.exe" if self.launched else ""),
             popen=lambda *a, **k: self.launched.append(self.now),
         )
         launcher.find_target = lambda *_: LaunchTarget("exe", "C:\\x\\Spotify.exe", "x")
-        self.client = make_client(launcher=launcher)
-        self.client.transport.request = self.spotify
-        self.requests = 0
+        return launcher
 
     def sleep(self, seconds):
         self.now += seconds
@@ -85,7 +90,8 @@ class StaleDeviceTests(unittest.TestCase):
         self.requests += 1
         ready = bool(self.launched) and self.now - self.launched[0] >= 40
         if path == "/me/player/devices":
-            return {"devices": [{"id": "pc", "name": "PC", "type": "Computer", "is_active": self.active}]}
+            pc = {"id": "pc", "name": "PC", "type": "Computer", "is_active": self.active}
+            return {"devices": [*self.others, *([pc] if self.listed or ready else [])]}
         if path == "/me/player" and method == "PUT":
             self.active = self.active or ready
         if path == "/me/player" and method == "GET":
@@ -100,6 +106,35 @@ class StaleDeviceTests(unittest.TestCase):
         self.assertGreaterEqual(self.now, 40)
         self.assertLess(self.now, 60)
         self.assertLess(self.requests, 100)
+
+    def test_launch_answers_only_when_spotify_can_play(self):
+        """Answering at once made the assistant see no device and give up."""
+        for listed in (True, False):  # a stale entry, or none until it starts
+            with self.subTest(listed=listed):
+                self.now, self.active, self.listed = 0.0, False, listed
+                self.launched.clear()
+                self.client = make_client(launcher=self.new_launcher())
+                self.client.transport.request = self.spotify
+                result = self.client.launch_spotify()
+                self.assertFalse(result["already_running"])
+                self.assertEqual(result["device"], "PC")
+                self.assertTrue(self.active)
+                self.assertGreaterEqual(self.now, 40)
+                self.assertLess(self.now, 60)
+                self.client.play()  # and the next step works at once
+                self.assertEqual(len(self.launched), 1)
+
+    def test_launch_leaves_a_playing_phone_alone(self):
+        self.listed = False
+        self.others = [{"id": "phone", "name": "Phone", "type": "Smartphone", "is_active": True}]
+        self.assertEqual(self.client.launch_spotify()["device"], "PC")
+        self.assertFalse(self.active)
+
+    def test_launch_says_so_when_spotify_never_appears(self):
+        self.listed = False
+        self.client.devices._local = lambda devices: None
+        with self.assertRaises(Unavailable):
+            self.client.launch_spotify()
 
 
 class ResolveTests(unittest.TestCase):

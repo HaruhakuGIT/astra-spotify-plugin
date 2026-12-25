@@ -236,22 +236,6 @@ class SpotifyLauncher:
         self._running_at = float("-inf")
         return True
 
-    def launch_now(self, configured_path: str = "") -> dict:
-        """Explicit launch for the ``launch_spotify`` tool."""
-        with self._lock:
-            if self.is_running(fresh=True):
-                return {"already_running": True, "target": None}
-            target = self.find_target(configured_path)
-            if target is None:
-                raise Unavailable(
-                    "Spotify не запущен и не найден на этом компьютере. "
-                    "Установи Spotify или укажи путь к Spotify.exe в настройках плагина."
-                )
-            if not self.launch(target):
-                detail = f": {self._last_error}" if self._last_error else ""
-                raise Unavailable(f"Не удалось запустить Spotify{detail}.")
-            return {"already_running": False, "target": target}
-
     # ── waiting for the device ──
 
     def ensure_ready(

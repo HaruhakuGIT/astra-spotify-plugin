@@ -41,6 +41,16 @@ class ToolTests(unittest.TestCase):
             self.assertIs(spotify.sent("POST", "/me/playlists")[0][3]["public"], False)
             self.assertEqual(harness.call_tool("playlist_create", name="x", public="maybe").code, "BAD_ARGUMENTS")
 
+    def test_an_idle_device_list_points_at_play(self):
+        idle = {("GET", "/me/player/devices"): {"devices": []}}
+        with plugin(idle) as (harness, _):
+            self.assertIn("play", harness.call_tool("list_devices").json["note"])
+            self.assertIn("play", harness.call_tool("spotify_status").json["note"])
+        with plugin() as (harness, _):  # something is active
+            self.assertNotIn("note", harness.call_tool("list_devices").json)
+        with plugin(idle, auto_launch_spotify=False) as (harness, _):  # play would not open it
+            self.assertNotIn("note", harness.call_tool("list_devices").json)
+
     def test_seek_to_the_start(self):
         with plugin() as (harness, spotify):
             self.assertTrue(harness.call_tool("seek", position_ms=0).success)

@@ -126,6 +126,7 @@ class ToolsService(ToolBase):
                 "active_device": active,
                 "configured_device": api.devices.configured(devices),
                 "devices": devices,
+                **self._idle_note(devices),
             }
             if premium is None:
                 result["premium_note"] = (
